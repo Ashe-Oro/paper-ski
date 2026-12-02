@@ -12,7 +12,9 @@ import { layoutProblems } from './hud-layout.mjs';
 
 const OUT = resolve(process.argv[2] || 'agent-logs/shots'); mkdirSync(OUT, { recursive: true });
 const [W, H] = (process.argv[3] || '1280x720').split('x').map(Number);
-const QUERY = process.argv[4] || 'test=1';
+const query = new URLSearchParams(process.argv[4]);
+query.set('test', '1');
+const QUERY = query.toString();
 const PORT = 4900 + Math.floor(Math.random() * 90);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
@@ -55,15 +57,13 @@ try {
     await page.keyboard.down('ArrowDown'); await sleep(450); await shot('07-brake'); await page.keyboard.up('ArrowDown');
   }
   if (want('turbo')) {
-    // turbo: fill the meter hands-off (the prompt card and its fuse), then fire it: the starburst held for the still,
-    // then the kick (FOV wide, orange rush strips)
+    // Stage a full meter for the ready prompt, then press Shift for the burst and speed stills.
     await G(() => window.__game.debug.teleport(505)); await sleep(1500);
-    // (the still is taken with the clock stopped: on software GL a screenshot can take longer than the two-second fuse)
-    await G(() => { window.__game.debug.game.turbo = 1; window.__game.debug.freezeWhen('g.turboFullT > 0.6'); }); await page.waitForFunction(() => window.__game.debug.frozen(), null, { timeout: 15000 }).catch(() => {}); await sleep(600);
+    await G(() => { window.__game.debug.game.turbo = 1; window.__game.debug.freezeWhen('g.turbo >= 1'); }); await page.waitForFunction(() => window.__game.debug.frozen(), null, { timeout: 15000 }).catch(() => {}); await sleep(600);
     const st = await G(() => window.__game.state()), ready = await shot('06c-turbo-ready'); if (!st.turboFull) fails.push('06c: the meter is not full'); if (!ready.hud.prompt) fails.push('06c: no TURBO prompt card on a full meter');
     if (!ready.layout.some((r) => r.name === 'prompt')) fails.push('06c: the prompt card is not in the layout');
     await G(() => window.__game.debug.freeze(false));
-    await page.keyboard.down('ArrowUp'); await page.waitForFunction(() => window.__game.state().turboActive, null, { timeout: 5000 }).catch(() => {});
+    await page.keyboard.down('ArrowUp'); await page.keyboard.press('Shift'); await page.waitForFunction(() => window.__game.state().turboActive, null, { timeout: 5000 }).catch(() => {});
     await G(() => window.__game.debug.flash(1500)); await sleep(250); await shot('06d-turbo-burst');
     await sleep(1500); await shot('06e-turbo-late');
     await page.keyboard.up('ArrowUp');
@@ -114,8 +114,8 @@ try {
     await freezeWhen(`s.d > ${ramp.d + ramp.len - 1.3}`); const lip = await shot('10a-air-lip');
     if (lip.air > 0.05) fails.push(`air: the lip still was taken ${lip.air} m in the air, not on the ramp`); await G(() => { window.__game.debug.game.turbo = 0; });
     await page.keyboard.press('Space'); await page.keyboard.down('ArrowRight'); 
-    await freezeWhen('s.airborne && s.airTime > 0.3'); await shot('10b-air-launch'); 
-    await freezeWhen('s.airborne && s.vy <= 0'); const apex = await shot('10c-air-apex-mute-grab'); await page.keyboard.up('ArrowUp'); await page.keyboard.down('ArrowDown'); 
+    await freezeWhen('s.airborne && s.airTime > 0.3'); await shot('10b-air-launch'); await page.keyboard.down('KeyE'); 
+    await freezeWhen('s.airborne && s.vy <= 0'); const apex = await shot('10c-air-apex-mute-grab'); await page.keyboard.up('KeyE'); await page.keyboard.up('ArrowUp'); await page.keyboard.down('ArrowDown'); 
     await freezeWhen('!s.airborne || s.grabT > 0.38 && s.grab === "tail"'); const tail = await shot('10d-air-tail-grab'); await page.keyboard.up('ArrowDown'); 
     await freezeWhen('!s.airborne || (s.vy < -6 && s.air < 3.2)'); await shot('10e-air-fall'); await page.keyboard.up('ArrowRight'); await go();
     await freezeWhen('!s.airborne && s.airTime > 1'); const t0 = await G(() => window.__game.debug.game.runTime);

@@ -45,10 +45,11 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export function calloutFor(e) {
   const out = { hero: null, chips: [] };
   if (e.type === 'gate') {
-    // a miss that took a multiplier with it is the red COMBO BROKEN card; with nothing to lose it is the small MISSED!
     if (!e.passed) {
-      if (e.broke > 1) { out.hero = { kind: 'broken', text: 'COMBO BROKEN', sub: `MISSED GATE · +${e.penalty}s` }; out.chips.push({ kind: 'bad', text: `x${e.broke} COMBO LOST` }); }
-      else out.hero = { kind: 'miss', text: 'MISSED!', sub: `+${e.penalty}s` };
+      const lost = e.bailed > 0 || e.broke > 0;
+      const penalty = `+${e.penalty.toFixed(1)}s`;
+      out.hero = { kind: lost ? 'broken' : 'miss', text: 'MISSED GATE', sub: lost ? `${penalty} · COMBO LOST` : penalty };
+      if (lost) out.chips.push({ kind: 'bad', text: e.bailed ? `${fmt(e.bailed)} LOST` : 'COMBO LOST' });
       if (e.streak >= 2) out.chips.push({ kind: 'bad', text: `GATE x${e.streak} STREAK OVER` });
     } else {
       // the gate streak rides on every clean gate from the second in a row: +420 GATE x5
@@ -56,13 +57,17 @@ export function calloutFor(e) {
       if (e.smash) { out.hero = { kind: 'smash', text: 'GATE SMASH!', sub: `+${fmt(e.points)}${e.streak >= 2 ? ` · GATE x${e.streak}` : ''}` }; out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} SMASH${streak}` }); }
       else out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} GATE${streak}` });
     }
+  } else if (e.type === 'bank') {
+    out.chips.push({ kind: 'combo', text: `BANKED +${fmt(e.points)}` });
+  } else if (e.type === 'toolow') {
+    out.hero = { kind: 'miss', text: 'TOO LOW', sub: 'FLIP EARLIER' };
   } else if (e.type === 'nearmiss') {
     // two shaves in a row (the gap between a pair of pines): THREADED!
     out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}${e.boosted ? ' · BOOST' : ''}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
   } else if (e.type === 'grind') {
-    out.hero = { kind: 'grind', text: e.name, sub: `GRIND · +${fmt(e.points)}` };
+    out.hero = { kind: 'grind', text: e.name, sub: e.points ? `GRIND · +${fmt(e.points)}` : 'GRIND' };
   } else if (e.type === 'railpop') {
-    out.chips.push({ kind: 'boost', text: `+${fmt(e.points)} RAIL POP · BOOST` });
+    if (e.timed && e.points) out.chips.push({ kind: 'boost', text: `+${fmt(e.points)} TIMED POP` });
   } else if (e.type === 'flip') {
     out.hero = { kind: 'spin', text: e.n > 1 ? `FRONT FLIP x${e.n}` : 'FRONT FLIP!', sub: '' };
   } else if (e.type === 'combo') {
@@ -77,7 +82,7 @@ export function calloutFor(e) {
       ? { kind: 'boost', text: `+${fmt(e.points)} CLEAN LANDING · BOOST` }
       : { kind: 'air', text: `+${fmt(e.points)} AIR${e.mult > 1 ? ` x${e.mult}` : ''}` });
   } else if (e.type === 'crash') {
-    out.hero = { kind: 'crash', text: e.wipeout ? 'WIPEOUT!' : 'CRASH!', sub: 'COMBO LOST' };
+    out.hero = { kind: 'crash', text: e.cause || (e.wipeout ? 'BAD LANDING' : 'CRASH'), sub: e.bailed ? 'COMBO LOST' : '' };
     if (e.bailed > 0) out.chips.push({ kind: 'bad', text: `-${fmt(e.bailed)} BAILED` });
   }
   return out;

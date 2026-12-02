@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest';
-import { RUNS, LIGHTS, runById, pickRun, nextRun, parseBest, bestKey } from './runs.js';
+import { RUNS, LIGHTS, runById, pickRun, nextRun, parseBest, bestKey, lowQuality } from './runs.js';
 import { generateCourse, setCourseShape, centreX, hitObstacle, SHAPES, HALF_W, POLE_CLEAR } from './course.js';
 import { createGame } from './game.js';
 
@@ -12,7 +12,7 @@ describe('the three runs', () => {
     expect(new Set(RUNS.map((r) => r.seed)).size).toBe(3); expect(new Set(RUNS.map((r) => r.shape)).size).toBe(3);
     expect(RUNS.map((r) => r.light)).toEqual(LIGHTS);
     for (const r of RUNS) { expect(SHAPES[r.shape]).toBeTruthy(); expect(r.name.length).toBeGreaterThan(3); expect(bestKey(r.seed)).toContain(String(r.seed)); }
-    expect(bestKey(1)).toBe('paper-ski-best-v1.5-1');   // records for the full descent have their own key
+    expect(bestKey(1)).toBe('paper-ski-best-v1.6-1');   // records for the full descent have their own key
   });
   it('every run builds a valid course: gates on the piste, a clear racing line, poles off it, ramps and moguls', () => {
     for (const r of RUNS) {
@@ -50,6 +50,12 @@ describe('the three runs', () => {
 
 describe('picking a run', () => {
   const P = (q) => new URLSearchParams(q);
+  it('accepts either low-quality switch', () => {
+    expect(lowQuality(P('low=1'))).toBe(true);
+    expect(lowQuality(P('q=low'))).toBe(true);
+    expect(lowQuality(P('low=0'))).toBe(false);
+    expect(lowQuality(P(''))).toBe(false);
+  });
   it('defaults to run 1, remembers the last run, and the URL wins', () => {
     expect(pickRun(P('')).id).toBe(1); expect(pickRun(P(''), 3).id).toBe(3); expect(pickRun(P('run=2'), 3).id).toBe(2);
     expect(pickRun(P('run=9')).id).toBe(1); expect(runById('2').name).toBe(RUNS[1].name);

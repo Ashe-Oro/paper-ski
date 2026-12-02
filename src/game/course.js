@@ -4,6 +4,8 @@
 
 export const SLOPE = 0.22;          // tan of the slope angle (about 12.4 degrees)
 export const HALF_W = 15;           // half-width of the groomed piste
+export const NET_FOLD = 0.42;       // radians each safety panel folds away from the fall line
+export const FINISH_HALF = 16;      // half-width of the finish stripe, arch and timing line
 export const EDGE = HALF_W + 10;    // hard edge: the skier never gets further from the centre line than this
 export const GATE_HALF = 4.5;       // half the gap between a gate's two poles
 export const COURSE_LENGTH = 6720;
@@ -344,7 +346,8 @@ export function generateCourse(rawSeed = 1) {
   moguls.sort((a, b) => a.d - b.d);
   const course = { seed, length, zones: ZONES, checkpoints: ZONES.slice(1), rails, gates, ramps, moguls, obstacles, decor, mogulFields, lineX, poles: standingPoles(gates, decor) };
   // buckets (10 m) so the per-step lookups stay cheap
-  course.mogulCells = bucket(moguls, 3); course.obstacleCells = bucket(obstacles, 2);
+  course.mogulCells = bucket(moguls, 3);
+  course.obstacleCells = bucket([...obstacles, ...decor.filter(o => o.kind === 'net')], 2);
   course.rampCells = bucket(ramps, 1, true);
   course.railCells = bucket(rails, 0, true);
   return course;
@@ -381,6 +384,10 @@ export const cellOf = (d) => Math.floor(d / CELL);
 /** A ramp is a folded wedge: a long gentle panel, then (after the fold at RAMP_FOLD of its length) a steep kicker up
  *  to the lip. rampProfile(t) = share of the lip height at t = 0..1 along the ramp. */
 export const RAMP_FOLD = { t: 0.6, h: 0.44 };
+const DROP_FOLD = 0.72, HIP_LOWER_FOLD = 0.4, HIP_UPPER_FOLD = 0.7;
+const PANEL_ENDS = {
+  kicker: [RAMP_FOLD.t, 1], drop: [DROP_FOLD, 1], hip: [HIP_LOWER_FOLD, HIP_UPPER_FOLD, 1],
+};
 export function rampProfile(t) {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
@@ -390,10 +397,10 @@ export function rampProfile(t) {
 /** Actual deck height, including the lateral bank on a hip and the shallow top of a cliff. */
 export function rampHeight(p, d, x) {
   const t = Math.min(1, Math.max(0, (d - p.d) / p.len));
-  if (p.kind === 'drop') return p.h * (t < 0.72 ? t * 1.16 : 0.8352 + (t - 0.72) * (0.1648 / 0.28));
+  if (p.kind === 'drop') return p.h * (t < DROP_FOLD ? t * 1.16 : 0.8352 + (t - DROP_FOLD) * (0.1648 / 0.28));
   if (p.kind === 'hip') {
     const bank = Math.min(1, Math.max(0, 0.5 + p.side * (x - p.x) / p.w));
-    const rise = t < 0.4 ? t * 0.5 : t < 0.7 ? 0.2 + (t - 0.4) : 0.5 + (t - 0.7) / 0.6;
+    const rise = t < HIP_LOWER_FOLD ? t * 0.5 : t < HIP_UPPER_FOLD ? 0.2 + (t - HIP_LOWER_FOLD) : 0.5 + (t - HIP_UPPER_FOLD) / 0.6;
     return p.h * rise * (0.73 + 0.54 * bank);
   }
   return p.h * rampProfile(t);
@@ -402,18 +409,269 @@ export function rampHeight(p, d, x) {
 const EMPTY = [];
 const nearbyRamps = (course, d) => course.rampCells ? (course.rampCells.get(cellOf(d)) || EMPTY) : course.ramps;
 
-/** Height of what is built on the slope at (d, x): ramps and moguls, 0 on plain snow. */
-export function featureHeight(course, d, x) {
-  let h = 0;
-  for (const p of nearbyRamps(course, d)) {
-    if (d >= p.d && d <= p.d + p.len && Math.abs(x - p.x) <= p.w / 2) h = Math.max(h, rampHeight(p, d, x));
+function mogulHeight(m, d, x) {
+  const q = ((d - m.d) ** 2 + (x - m.x) ** 2) / (m.r * m.r);
+  return q < 1 ? m.h * (1 - q) ** 2 : 0;
+}
+
+const nearest = (lo, hi, v) => Math.max(lo, Math.min(hi, v));
+const farthest = (lo, hi, v) => Math.abs(lo - v) > Math.abs(hi - v) ? lo : hi;
+
+// A lower bound over a rectangle. Only ramps covering the entire rectangle
+// contribute. Their low corner and each mogul's far corner bound the ride.
+function snowFloor(course, minD, maxD, minX, maxX, departingRamp) {
+  // The ride up to takeoff includes the top of the lip or side. Its first
+  // representable exit position can round just outside the footprint.
+  let h = departingRamp ? rampHeight(departingRamp, minD, departingRamp.side < 0 ? maxX : minX) : 0;
+  for (const p of nearbyRamps(course, minD)) {
+    if (minD >= p.d && maxD <= p.d + p.len && Math.abs(farthest(minX, maxX, p.x) - p.x) <= p.w / 2) {
+      h = Math.max(h, rampHeight(p, minD, p.side < 0 ? maxX : minX));
+    }
   }
-  const cell = course.mogulCells.get(cellOf(d));
-  if (cell) for (const m of cell) {
-    const q = ((d - m.d) ** 2 + (x - m.x) ** 2) / (m.r * m.r);
-    if (q < 1) h = Math.max(h, m.h * (1 - q) * (1 - q));
+  for (const m of course.mogulCells.get(cellOf(minD)) || EMPTY) {
+    h = Math.max(h, mogulHeight(m, farthest(minD, maxD, m.d), farthest(minX, maxX, m.x)));
   }
   return h;
+}
+
+/** Height of what is built on the slope at (d, x): ramps and moguls, 0 on plain snow. */
+export function featureHeight(course, d, x) { return snowFloor(course, d, d, x, x); }
+
+// sag bounds how far the clearance can dip below its chord on [lo, hi].
+// It scales with interval length squared. Search earlier intervals first so
+// even a grazing contact between two positive gaps ends the flight.
+function firstContact(gap, lo, hi, start, end, sag) {
+  if (start <= 0) return lo;
+  if (Math.min(start, end) > sag) return Infinity;
+  if (sag === 0) return lo + (hi - lo) * start / (start - end);
+  if (hi - lo < 1e-10) return lo;
+  const mid = (lo + hi) / 2, middle = gap(mid);
+  const left = firstContact(gap, lo, mid, start, middle, sag / 4);
+  return left < Infinity ? left : firstContact(gap, mid, hi, middle, end, sag / 4);
+}
+
+// For all three meanders |centreX''| < 0.02, including the smoothstep
+// from 30 to 150 m. The maximum chord error is curvature * dd² / 8.
+const pisteSag = (d, d1) => d1 <= 30 ? 0 : 0.02 * (d1 - d) ** 2 / 8;
+
+/** First contact with either hard piste edge along the unrestricted plan-view segment. */
+export function pisteEdgeContact(d, x, d1, x1) {
+  const dd = d1 - d, dx = x1 - x, off = x - centreX(d), end = x1 - centreX(d1);
+  const sag = pisteSag(d, d1);
+  if (Math.max(Math.abs(off), Math.abs(end)) + sag < EDGE) return null;
+  let first = null;
+  for (const side of [-1, 1]) {
+    const startGap = EDGE - side * off, endGap = EDGE - side * end;
+    if (startGap <= 0 && endGap >= 0 && endGap - startGap > 4 * sag) continue; // moving inward throughout
+    const gap = f => EDGE - side * (x + dx * f - centreX(d + dd * f));
+    const t = firstContact(gap, 0, 1, startGap, endGap, sag);
+    if (t <= 1 && (!first || t < first.t)) first = { t, d: d + dd * t, x: x + dx * t, side };
+  }
+  return first;
+}
+
+// Keep the unrestricted line so the skis also move freely wherever a bend
+// brings that line back inside the piste during the same tick.
+const freeX = (piste, d) => piste.x + piste.slope * (d - piste.d);
+const insidePiste = (x, centre) => Math.max(centre - EDGE, Math.min(centre + EDGE, x));
+export const pisteX = (piste, d) => insidePiste(freeX(piste, d), centreX(d));
+
+/** The endpoint carries the incoming lateral and support constraints through any truncation. */
+export function pointOnLeg(from, to, f) {
+  if (f === 0) return from;
+  if (f === 1) return to;
+  const d = from.d + (to.d - from.d) * f;
+  const x = to.piste ? pisteX(to.piste, d) : from.x + (to.x - from.x) * f;
+  const height = to.snow ? snowFloor(to.snow, d, d, x, x, to.departingRamp) : from.height + (to.height - from.height) * f;
+  const point = { d, x, height, t: from.t + (to.t - from.t) * f };
+  if (to.piste) point.piste = to.piste;
+  if (to.snow) point.snow = to.snow;
+  if (to.departingRamp) point.departingRamp = to.departingRamp;
+  return point;
+}
+
+// Search the actual clamped line, earliest interval first. Clamping is monotone
+// in both the free x and the centre x, so their extrema bound the whole path,
+// even when it turns or leaves the edge between two clear endpoints.
+function firstPathOverlap(from, to, lo, hi, overlaps) {
+  const { piste } = to, d = from.d, dd = to.d - d, dx = to.x - from.x;
+  const unrestrictedX = (f, d) => piste ? freeX(piste, d) : from.x + dx * f;
+  const constrainedX = (x, centre) => piste ? insidePiste(x, centre) : x;
+  const at = (f, d, x) => overlaps({ lo: f, hi: f, minD: d, maxD: d, minX: x, maxX: x });
+  function search(a, b, da, db, ca, cb) {
+    const xa = unrestrictedX(a, da), xb = unrestrictedX(b, db);
+    const sag = piste ? pisteSag(da, db) : 0;
+    const minX = constrainedX(Math.min(xa, xb), Math.min(ca, cb) - sag);
+    const maxX = constrainedX(Math.max(xa, xb), Math.max(ca, cb) + sag);
+    if (!overlaps({ lo: a, hi: b, minD: da, maxD: db, minX, maxX })) return Infinity;
+    if (at(a, da, constrainedX(xa, ca))) return a;
+    const mid = (a + b) / 2;
+    if (mid === a || mid === b) return at(b, db, constrainedX(xb, cb)) ? b : Infinity;
+    const dm = d + dd * mid, cm = piste ? centreX(dm) : 0;
+    const first = search(a, mid, da, dm, ca, cm);
+    return first < Infinity ? first : search(mid, b, dm, db, cm, cb);
+  }
+  const da = d + dd * lo, db = d + dd * hi;
+  return search(lo, hi, da, db, piste ? centreX(da) : 0, piste ? centreX(db) : 0);
+}
+
+// Intersect a mogul's circular footprint with the line of travel. On the
+// curved edge, refine only chords close enough to cross the rim. This also
+// bounds the work for a tangent pass, where box bounds alone converge slowly.
+function mogulBoundaryCuts(m, from, to, cuts) {
+  const dd = to.d - from.d, piste = to.piste;
+  function cut(a, b, da, db, xa, xb) {
+    let sag = 0;
+    if (piste) {
+      sag = pisteSag(da, db);
+      // Clamping the free line to a straight centre chord incurs at most
+      // sag lateral error. If the clamp changes side, also bound its kink.
+      const offA = freeX(piste, da) - centreX(da), offB = freeX(piste, db) - centreX(db);
+      if ((offA > EDGE) !== (offB > EDGE) || (offA < -EDGE) !== (offB < -EDGE)) sag += Math.abs(offA - offB);
+    }
+    const vd = db - da, vx = xb - xa, length2 = vd * vd + vx * vx;
+    if (!length2 && !sag) return;
+    const d = da - m.d, x = xa - m.x;
+    const centre = length2 ? -(d * vd + x * vx) / length2 : 0;
+    const dist2 = f => (d + f * vd) ** 2 + (x + f * vx) ** 2;
+    if (dist2(nearest(0, 1, centre)) > (m.r + sag) ** 2) return;
+    if (m.r > sag && Math.max(dist2(0), dist2(1)) < (m.r - sag) ** 2) return;
+    // Only the boundary location uses this spatial precision. All clearance
+    // queries evaluate the actual mogul and the actual lateral path.
+    if (sag > Number.EPSILON * Math.max(1, Math.abs(da), Math.abs(db), Math.abs(xa), Math.abs(xb))) {
+      const mid = (a + b) / 2, dm = from.d + dd * mid;
+      if (dm > da && dm < db) {
+        const xm = pisteX(piste, dm);
+        cut(a, mid, da, dm, xa, xm);
+        cut(mid, b, dm, db, xm, xb);
+        return;
+      }
+    }
+    const reach2 = (m.r * m.r - dist2(centre)) / length2;
+    if (reach2 <= 0) return; // a tangent never enters the footprint
+    const reach = Math.sqrt(reach2);
+    for (const f of [centre - reach, centre + reach]) {
+      if (f >= 0 && f <= 1) cuts.add(a + (b - a) * f);
+    }
+  }
+  cut(0, 1, from.d, to.d, from.x, to.x);
+}
+
+// Cut a snow ride at each footprint entry/exit and panel fold. A clamped
+// path can enter and leave the same side more than once. Within every leg
+// pointOnLeg still evaluates the full surface (banked hips, bumps, overlaps).
+export function snowLegEnds(course, from, end) {
+  const to = { ...end, snow: course, height: featureHeight(course, end.d, end.x) };
+  const cuts = new Set(), seen = new Set(), departures = new Map();
+  for (let c = cellOf(from.d); c <= cellOf(to.d); c++) {
+    for (const p of course.rampCells ? course.rampCells.get(c) || EMPTY : course.ramps) {
+      if (seen.has(p) || to.d < p.d || from.d > p.d + p.len) continue;
+      seen.add(p);
+      let f = 0, entering = true;
+      while (f < 1) {
+        f = firstPathOverlap(from, to, f, 1, ({ minD, maxD, minX, maxX }) => entering
+          ? maxD >= p.d && minD <= p.d + p.len && Math.abs(nearest(minX, maxX, p.x) - p.x) <= p.w / 2
+          : minD < p.d || maxD > p.d + p.len || Math.abs(farthest(minX, maxX, p.x) - p.x) > p.w / 2);
+        if (f < 1) cuts.add(f);
+        if (!entering && f <= 1) {
+          // This is the first representable point outside the footprint. Keep
+          // the upper face on the incoming leg if the support actually drops.
+          const at = pointOnLeg(from, to, f), top = rampHeight(p, at.d, at.x);
+          if (top > at.height && (!departures.has(f) || top > departures.get(f).height)) {
+            departures.set(f, { ...at, departingRamp: p, height: top });
+          }
+        }
+        entering = !entering;
+      }
+      for (const end of PANEL_ENDS[p.kind] || PANEL_ENDS.kicker) {
+        const d = p.d + p.len * end;
+        if (end === 1 || d <= from.d || d >= to.d) continue;
+        const f = (d - from.d) / (to.d - from.d);
+        if (Math.abs(pointOnLeg(from, to, f).x - p.x) <= p.w / 2) cuts.add(f);
+      }
+    }
+    for (const m of course.mogulCells.get(c) || EMPTY) {
+      if (seen.has(m) || to.d <= m.d - m.r || from.d >= m.d + m.r) continue;
+      seen.add(m);
+      mogulBoundaryCuts(m, from, to, cuts);
+    }
+  }
+  cuts.delete(0); cuts.delete(1);
+  if (!cuts.size) return [departures.get(1) ?? to];
+  return [...cuts].sort((a, b) => a - b).map(f => departures.get(f) ?? pointOnLeg(from, to, f)).concat(departures.get(1) ?? to);
+}
+
+// Intersect the footprint first, retaining the raised side and lip even when
+// the tick ends over bare snow. Each individual panel is linear or bilinear.
+function rampContact(p, d, x, y, dd, dx, dy) {
+  if (dd === 0 && (d < p.d || d > p.d + p.len)) return Infinity;
+  if (dx === 0 && Math.abs(x - p.x) > p.w / 2) return Infinity;
+  const side0 = dx ? (p.x - p.w / 2 - x) / dx : -Infinity;
+  const side1 = dx ? (p.x + p.w / 2 - x) / dx : Infinity;
+  let lo = Math.max(0, dd ? (p.d - d) / dd : 0, Math.min(side0, side1));
+  const hi = Math.min(1, dd ? (p.d + p.len - d) / dd : 1, Math.max(side0, side1));
+  if (lo > hi) return Infinity;
+  const gap = f => y + dy * f - rampHeight(p, d + dd * f, x + dx * f);
+  let start = gap(lo);
+  for (const t of PANEL_ENDS[p.kind] || PANEL_ENDS.kicker) {
+    const end = dd ? Math.min(hi, (p.d + p.len * t - d) / dd) : hi;
+    if (end < lo) continue;
+    const finish = gap(end);
+    // The midpoint deviation is the maximum chord error of a quadratic.
+    const sag = p.kind === 'hip' && dx ? Math.abs((start + finish) / 2 - gap((lo + end) / 2)) : 0;
+    const hit = firstContact(gap, lo, end, start, finish, sag);
+    if (hit < Infinity || end === hi) return hit;
+    lo = end; start = finish;
+  }
+  return Infinity;
+}
+
+/** First intersection with bare snow or any built surface, as a fraction of a downhill step. */
+export function snowContact(course, d, x, y, d1, x1, y1, piste) {
+  const dd = d1 - d, dx = x1 - x, dy = y1 - y, low = Math.min(y, y1);
+  const from = piste && { d, x }, to = piste && { d: d1, x: x1, piste };
+  let hit = y <= 0 ? 0 : y1 <= 0 ? -y / dy : Infinity;
+  for (let cell = cellOf(d); cell <= cellOf(d1); cell++) {
+    const ramps = course.rampCells ? course.rampCells.get(cell) || EMPTY : course.ramps;
+    for (const p of ramps) {
+      if (low > p.h * (p.kind === 'hip' ? 1.27 : 1)) continue;
+      const contact = piste ? firstPathOverlap(from, to, 0, Math.min(hit, 1), ({ lo, hi, minD, maxD, minX, maxX }) => {
+        if (maxD < p.d || minD > p.d + p.len || maxX < p.x - p.w / 2 || minX > p.x + p.w / 2) return false;
+        const highX = p.side < 0 ? minX : maxX, top = rampHeight(p, maxD, highX);
+        const startY = y + dy * lo, endY = y + dy * hi;
+        if (Math.min(startY, endY) > top) return false;
+        if (endY <= top || startY <= rampHeight(p, minD, highX)) return true;
+        // At a fixed bank the panel and the flight are both linear in d.
+        // Positive clearance at both ends bounds the entire interval unless
+        // it straddles a fold or the clamped ends of the profile.
+        if (minD < p.d && p.d < maxD) return true;
+        return (PANEL_ENDS[p.kind] || PANEL_ENDS.kicker).some(t => {
+          const fold = p.d + p.len * t;
+          return minD < fold && fold < maxD;
+        });
+      }) : rampContact(p, d, x, y, dd, dx, dy);
+      hit = Math.min(hit, contact);
+    }
+    for (const m of course.mogulCells.get(cell) || EMPTY) {
+      if (low > m.h) continue;
+      if (piste) {
+        hit = Math.min(hit, firstPathOverlap(from, to, 0, Math.min(hit, 1), ({ lo, hi, minD, maxD, minX, maxX }) => {
+          const nearD = nearest(minD, maxD, m.d), nearX = nearest(minX, maxX, m.x);
+          return Math.min(y + dy * lo, y + dy * hi) <= mogulHeight(m, nearD, nearX);
+        }));
+        continue;
+      }
+      const length2 = dd * dd + dx * dx;
+      const closest = length2 ? Math.max(0, Math.min(1, ((m.d - d) * dd + (m.x - x) * dx) / length2)) : 0;
+      if (low > mogulHeight(m, d + closest * dd, x + closest * dx)) continue;
+      const gap = f => y + dy * f - mogulHeight(m, d + dd * f, x + dx * f);
+      // Along the segment, clearance above h*(1-q)^2 has second derivative
+      // at most 4*h*length²/r². Its dip below the chord is at most that / 8.
+      const sag = 0.5 * m.h * length2 / (m.r * m.r);
+      hit = Math.min(hit, firstContact(gap, 0, 1, gap(0), gap(1), sag));
+    }
+  }
+  return hit;
 }
 
 /** The ramp under (d, x), or null. */
@@ -422,33 +680,87 @@ export function rampAt(course, d, x) {
   return null;
 }
 
-/** First obstacle the skier touches moving from d0 to d1 at x with `clear` metres of air under the skis, or null. */
-export function hitObstacle(course, d0, d1, x, clear = 0) {
-  for (let c = cellOf(d0 - 2); c <= cellOf(d1 + 2); c++) {
-    const cell = course.obstacleCells.get(c);
-    if (!cell) continue;
-    for (const o of cell) {
-      if (clear >= o.tall) continue;
-      if (o.d < d0 - o.r || o.d > d1 + o.r) continue;
-      if (Math.abs(o.x - x) <= o.r) return o;
+/** First departure through either side of a ramp, including a bend partway through a tick. */
+export function rampSideExit(ramp, d, x, d1, x1, piste) {
+  if (piste) return firstPathOverlap({ d, x }, { d: d1, x: x1, piste }, 0, 1, ({ minX, maxX }) =>
+    minX < ramp.x - ramp.w / 2 || maxX > ramp.x + ramp.w / 2);
+  if (Math.abs(x1 - ramp.x) <= ramp.w / 2) return Infinity;
+  return (ramp.x + Math.sign(x1 - ramp.x) * ramp.w / 2 - x) / (x1 - x);
+}
+
+// Keep the interval during which the moving coordinate lies inside one slab.
+function clipSlab(interval, offset, delta, radius) {
+  if (delta === 0) return Math.abs(offset) <= radius;
+  const a = (-radius - offset) / delta, b = (radius - offset) / delta;
+  interval.lo = Math.max(interval.lo, Math.min(a, b));
+  interval.hi = Math.min(interval.hi, Math.max(a, b));
+  return interval.lo <= interval.hi;
+}
+
+/** Earliest overlap of footprint and ski height on a single motion leg. */
+export function obstacleContact(course, from, to, minFraction = 0) {
+  const dd = to.d - from.d, dx = to.x - from.x, dy = to.height - from.height;
+  const low = Math.min(from.height, to.height);
+  let first = null;
+  for (let c = cellOf(from.d - 2); c <= cellOf(to.d + 2); c++) {
+    for (const o of course.obstacleCells.get(c) || EMPTY) {
+      const net = o.kind === 'net', tall = net ? 1.4 : o.tall;
+      if (!to.snow && (net ? low > tall : low >= tall)) continue;
+      const interval = { lo: minFraction, hi: first?.fraction ?? 1 };
+      const along = from.d - o.d;
+      if (!clipSlab(interval, along, dd, net ? o.w * 0.5 * Math.cos(NET_FOLD) : o.r)) continue;
+      // In the panel's frame its slanted centre line has a constant lateral coordinate.
+      const slope = net ? -o.zig * Math.tan(NET_FOLD) : 0;
+      const radius = net ? 0.32 : o.r;
+      if (!to.piste && !clipSlab(interval, from.x - o.x - slope * along, dx - slope * dd, radius)) continue;
+      if (to.piste || to.snow) {
+        if (!to.snow && dy < 0) interval.lo = Math.max(interval.lo, (tall - from.height) / dy);
+        if (!to.snow && dy > 0) interval.hi = Math.min(interval.hi, (tall - from.height) / dy);
+        if (interval.lo > interval.hi) continue;
+        const fraction = firstPathOverlap(from, to, interval.lo, interval.hi, ({ lo, hi, minD, maxD, minX, maxX }) => {
+          const low = to.snow ? snowFloor(to.snow, minD, maxD, minX, maxX, to.departingRamp) : from.height + dy * (dy < 0 ? hi : lo);
+          if (net ? low > tall : low >= tall) return false;
+          if (!to.piste) return true; // already clipped in the panel's frame
+          const startX = o.x + slope * (minD - o.d), endX = o.x + slope * (maxD - o.d);
+          return minX <= Math.max(startX, endX) + radius && maxX >= Math.min(startX, endX) - radius;
+        });
+        if (fraction < (first?.fraction ?? Infinity)) first = { obstacle: o, fraction };
+        continue;
+      }
+      const { lo, hi } = interval;
+      const entry = from.height + dy * lo, exit = from.height + dy * hi;
+      if (net ? Math.min(entry, exit) > tall : Math.min(entry, exit) >= tall) continue;
+      const fraction = entry > tall ? (tall - from.height) / dy : lo;
+      if (!first || fraction < first.fraction) first = { obstacle: o, fraction };
     }
   }
-  return null;
+  return first;
+}
+
+/** Constant-lane, constant-height course probe. */
+export function hitObstacle(course, d0, d1, x, clear = 0) {
+  return obstacleContact(course, { d: d0, x, height: clear }, { d: d1, x, height: clear })?.obstacle ?? null;
 }
 
 /** An obstacle the skier just shaved past (crossed its line this step within `margin` metres of touching it), or null. */
 export const NEAR_MISS = 1.8;        // metres of daylight that still count as a close shave
-export function nearMiss(course, d0, d1, x, clear = 0, margin = NEAR_MISS) {
-  for (let c = cellOf(d0 - 2); c <= cellOf(d1 + 2); c++) {
-    const cell = course.obstacleCells.get(c);
-    if (!cell) continue;
-    for (const o of cell) {
-      if (clear >= o.tall || !(o.d > d0 && o.d <= d1)) continue;
-      const gap = Math.abs(o.x - x) - o.r;
-      if (gap > 0 && gap <= margin) return o;
+export function nearMissOnSegment(course, from, to, margin = NEAR_MISS) {
+  let first = null;
+  for (let c = cellOf(from.d); c <= cellOf(to.d); c++) {
+    for (const o of course.obstacleCells.get(c) || EMPTY) {
+      if (o.kind === 'net' || o.d <= from.d || o.d > to.d || (first && o.d >= first.obstacle.d)) continue;
+      const f = (o.d - from.d) / (to.d - from.d);
+      const at = pointOnLeg(from, to, f);
+      if (at.height >= o.tall) continue;
+      const offset = o.x - at.x, gap = Math.abs(offset) - o.r;
+      if (gap > 0 && gap <= margin) first = { obstacle: o, side: Math.sign(offset) };
     }
   }
-  return null;
+  return first;
+}
+
+export function nearMiss(course, d0, d1, x, clear = 0, margin = NEAR_MISS) {
+  return nearMissOnSegment(course, { d: d0, x, height: clear }, { d: d1, x, height: clear }, margin)?.obstacle ?? null;
 }
 
 /** Distance of the next gate / ramp ahead of d (Infinity when none is left). */

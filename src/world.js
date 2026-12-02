@@ -19,7 +19,7 @@ import { paperMaterial, makeCard, PAPER_LIGHT } from './papercraft/lib/paperkit-
 import { THEMES } from './themes.js';
 import { imageOf, detailOf, tilePrint } from './art.js';
 import { buildParkFeatures } from './park-features.js';
-import { baseY, centreX, SLOPE, HALF_W, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
+import { baseY, centreX, SLOPE, HALF_W, FINISH_HALF, NET_FOLD, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
 
 export const COL = {
   snow: '#f3f1ea', snowShade: '#e3e6f3', shadow: '#96a0e0', sky: '#5d9bd6', ink: '#33304a', cream: '#efe3c8',
@@ -800,7 +800,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     {
       // side +1 (right of the piste): yaw -90 so it folds outward; its base follows the fall line
       instanced(net, course.decor.filter((o) => o.kind === 'net'), 'nets', (im, i, o) => {
-        const yaw = -o.side * (Math.PI / 2) + o.zig * 0.42;
+        const yaw = -o.side * (Math.PI / 2) + o.zig * NET_FOLD;
         // Align the whole hinge to the fall line so the folded panel follows the snow.
         addInstance(im, i, o.x, o.d, yaw, 1, 150, 0.03, null, 1.1, { flat: FLAT_SIDE, slope: SLOPE_A, depth: NW + 0.4 });
       });
@@ -986,7 +986,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   });
   const startCard = banner('START', 11, { h0: 6.2, bh: 2.0, main: COL.blue, seed: 121 }); startCard.name = 'start-banner';
   const startBanner = addHinged(startCard, centreX(15), 15, 0, 125, 0.9);
-  const finishCard = banner('FINISH', HALF_W + 1.5, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true, print: cloth }); finishCard.name = 'finish-banner';
+  const finishCard = banner('FINISH', FINISH_HALF, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true, print: cloth }); finishCard.name = 'finish-banner';
   const finishBanner = addHinged(finishCard, centreX(course.length), course.length + 0.5, 0, 150, 1);
   {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 64; const g = c.getContext('2d');
@@ -994,7 +994,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     g.fillStyle = COL.red; for (let i = 0; i < 32; i++) for (let j = 0; j < 2; j++) if ((i + j) % 2 === 0) g.fillRect(i * 32, j * 32, 32, 32);
     g.globalCompositeOperation = 'multiply'; g.fillStyle = g.createPattern(paper.sheet, 'repeat'); g.fillRect(0, 0, 1024, 64);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(HALF_W * 2, 1.9), paperMaterial({ map: tex }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(FINISH_HALF * 2, 1.9), paperMaterial({ map: tex }));
     m.material.polygonOffset = true; m.material.polygonOffsetFactor = -4; m.material.polygonOffsetUnits = -4;
     const L = course.length; m.position.set(centreX(L), baseY(L, centreX(L)) + 0.14, -L); m.rotation.x = -Math.PI / 2 - SLOPE_A + 0.0; m.receiveShadow = true;
     scene.add(m);

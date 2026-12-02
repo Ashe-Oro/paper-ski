@@ -18,8 +18,8 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #5d9bd6; color: var(--ink); font-family: var(--font); font-weight: 700;
     -webkit-user-select: none; user-select: none; touch-action: none; overscroll-behavior: none; }
-  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #hud { position: fixed; inset: 0; pointer-events: none; font-size: clamp(11px, 1.55vmin + 0.45vw, 22px); }
+  canvas#game { z-index: 0; position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { z-index: 1; isolation: isolate; position: fixed; inset: 0; pointer-events: none; font-size: clamp(11px, 1.55vmin + 0.45vw, 22px); }
   .card { background: var(--cream) var(--sheet, none); background-blend-mode: multiply; border: 0.22em solid var(--red); outline: 0.09em solid rgba(60, 40, 30, 0.5);
     box-shadow: 0.22em 0.3em 0 var(--shadow); }
   .tag { display: flex; align-items: center; gap: 0.45em; padding: 0.32em 1.1em 0.32em 0.7em; font-size: 1.25em; white-space: nowrap;
@@ -33,6 +33,11 @@
   #hud-time { transform: rotate(-1.5deg); }
   #sector { display: grid; gap: 0.25em; min-width: 10.5em; max-width: min(13.5em, 40vw); padding: 0.45em 0.7em 0.5em; border: 0; border-left: 0.3em solid #274f9e; color: #493426; transform: rotate(0.7deg); }
   #sector .sector-number, #sector .split { font-size: max(9px, 0.63em); letter-spacing: 0.1em; line-height: 1.2; color: #274f9e; }
+  #sector .sector-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.7em; }
+  #sector .distance, #sector .pop-cue { font: bold max(9px, 0.65em) var(--font); color: #493426; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #sector .pop-cue { color: #8b3215; }
+  #guard { min-width: 10em; border: 0; padding: 0.5em 0.7em; font: bold 0.8em var(--display); }
+  #guard i { display: block; margin-top: 0.3em; height: 0.28em; background: #a3271e; transform-origin: left; }
   #sector b { font-family: var(--display); font-size: 0.96em; line-height: 1.05; }
   #sector .route-strip { position: relative; height: max(4px, 0.32em); background: #c7bca5; }
   #sector .covered { display: block; height: 100%; width: 0; background: #274f9e; }
@@ -76,15 +81,15 @@
   @keyframes pulse { from { transform: translateX(-50%) rotate(-0.8deg) scale(1); } to { transform: translateX(-50%) rotate(0.8deg) scale(1.06); } }
   /* the "TURBO is ready" prompt card is DOCKED ABOVE the gauge (never on it: the gauge and its label stay readable),
      a clear gap over the gauge's top edge, and it is a low strip that fits between the gauge and the skier's skis. It
-     has a fuse that burns down to the auto-fire. The how-to hint stacks above it, so the two can never collide. */
+     stays visible until activated. The how-to hint stacks above it. */
   #lowstack { position: absolute; left: 50%; bottom: calc(5.7em + 20px); transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 0.6em; }
-  #turbo-prompt { position: relative; display: none; font-family: var(--display); font-size: 1.42em; line-height: 1; white-space: nowrap; rotate: -1deg; filter: drop-shadow(0.08em 0.11em 0 var(--shadow)); }
+  #turbo-prompt { border: 0; padding: 0; background: transparent; color: inherit; position: relative; display: none; font-family: var(--display); font-size: 1.42em; line-height: 1; white-space: nowrap; rotate: -1deg; filter: drop-shadow(0.08em 0.11em 0 var(--shadow)); }
   #turbo-prompt.show { display: block; animation: slam 0.24s cubic-bezier(0.3, 1.5, 0.5, 1) both, throb 0.36s steps(3) 0.24s infinite alternate; }
   #turbo-prompt .under, #turbo-prompt .face { clip-path: polygon(0 16%, 6% 0, 14% 12%, 25% 0, 37% 11%, 50% 0, 63% 11%, 75% 0, 86% 12%, 94% 0, 100% 16%, 97% 50%, 100% 84%, 93% 100%, 84% 89%, 72% 100%, 60% 90%, 48% 100%, 36% 90%, 24% 100%, 13% 89%, 5% 100%, 0 84%, 3% 50%); }
   #turbo-prompt .under { position: absolute; inset: -0.14em -0.3em; background: #ffd23f; rotate: 1.2deg; translate: 0.06em 0.06em; }
   #turbo-prompt .face { position: relative; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 0.5em; padding: 0.22em 1em 0.24em; background: #c8362c var(--sheet, none); background-blend-mode: multiply; color: #fff8e6; }
   #turbo-prompt b { letter-spacing: 0.04em; text-shadow: 0.05em 0.06em 0 #6e150e; } #turbo-prompt small { font-size: 0.56em; letter-spacing: 0.06em; color: #ffe9a8; }
-  #turbo-prompt .fuse { grid-column: 1 / 3; display: block; height: 0.16em; margin-top: 0.12em; background: #6e150e; } #turbo-prompt .fuse i { display: block; height: 100%; width: 100%; background: #ffd23f; }
+  body.touch #turbo-prompt { pointer-events: auto; cursor: pointer; }
   @keyframes throb { from { scale: 1; } to { scale: 1.045; } }
   #hud[data-phase="title"] #lowstack, #hud[data-phase="finished"] #lowstack, #hud[data-phase="countdown"] #lowstack,
   #hud[data-phase="title"] #turbo-prompt, #hud[data-phase="finished"] #turbo-prompt, #hud[data-phase="countdown"] #turbo-prompt { visibility: hidden; }
@@ -132,7 +137,7 @@
   #hud[data-phase="title"] #gate-arrow, #hud[data-phase="finished"] #gate-arrow, #hud[data-phase="countdown"] #gate-arrow { display: none; }
   /* turbo fires: a starburst of cut-paper shards round the edge of the frame. On for a frame, then every shard flies
      outward and is gone in 150 ms. Hard edges, no fade; the middle 60 % of the frame is never covered. */
-  #flash { position: absolute; inset: 0; display: none; overflow: hidden; } #flash.on { display: block; }
+  #flash { z-index: -1; pointer-events: none; position: absolute; inset: 0; display: none; overflow: hidden; } #flash.on { display: block; }
   #flash i { position: absolute; inset: 0; background-image: var(--sheet, none); background-blend-mode: multiply; }
   #flash.on i { animation: shard 0.17s cubic-bezier(0.5, 0, 0.9, 0.5) both; } #flash.hold i { animation-play-state: paused; }
   @keyframes shard { 0%, 10% { transform: none; } 100% { transform: translate(var(--dx), var(--dy)); } }
@@ -198,6 +203,13 @@
   .stamp.in { visibility: visible; animation: stamp 0.2s cubic-bezier(0.5, 0, 0.9, 0.4) both; } @keyframes stamp { from { transform: scale(3.4) rotate(-24deg); } 80% { transform: scale(0.92); } to { transform: none; } }
   #f-new { visibility: hidden; } #f-new.in { visibility: visible; animation: flap 0.4s cubic-bezier(0.3, 1.8, 0.5, 1) both; transform-origin: 50% 100%; }
   .back { pointer-events: auto; font: inherit; font-family: var(--display); font-size: 1.3em; padding: 0.3em 0.9em; color: #5a3d2c; background: #fffaf0; border: 0.14em solid #6a4a34; box-shadow: 0.12em 0.16em 0 var(--shadow); }
+  .finish-actions { margin-top: 0.5em; display: flex; justify-content: center; gap: 0.8em; }
+  .finish-actions button { font-size: 0.8em; cursor: pointer; }
+  .finish-actions button:disabled { color: #77695d; }
+  #f-replay { background-color: #ffd863; border-color: #a3271e; }
+  #pause { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-1deg); padding: 1em 2em; text-align: center; }
+  #pause b { display: block; margin-bottom: 0.4em; font: bold 1.6em var(--display); }
+  #hud.paused ~ #touch, #hud[data-phase="finished"] ~ #touch { display: none; }
   #finish td svg { width: 1em; height: 1em; vertical-align: -0.12em; color: #6a4a34; }
   #finish td:last-child { text-align: right; font-family: var(--display); font-variant-numeric: tabular-nums; }
   #finish #f-spin { white-space: normal; }
@@ -216,7 +228,7 @@
   .flash.go { color: #3f8a3c; border-color: #3f8a3c; }
   @keyframes flap { from { transform: rotateX(-92deg); } to { transform: rotateX(0) rotate(-2deg); } }
 
-  #touch { position: fixed; inset: 0; pointer-events: none; font-size: clamp(12px, 2.2vmin + 0.4vw, 22px); }
+  #touch { z-index: 2; position: fixed; inset: 0; pointer-events: none; font-size: clamp(12px, 2.2vmin + 0.4vw, 22px); }
   #touch .pad { position: absolute; bottom: max(1.1em, env(safe-area-inset-bottom)); display: flex; gap: 0.7em; align-items: flex-end; }
   #touch .l { left: max(1.1em, env(safe-area-inset-left)); } #touch .r { right: max(1.1em, env(safe-area-inset-right)); }
   #touch .col { display: flex; flex-direction: column; gap: 0.6em; }
@@ -233,7 +245,7 @@
   #hud[data-riding="air"] ~ #touch .in-air, #hud[data-riding="grind"] ~ #touch .on-rail { display: inline; }
   #hud[data-riding="air"] ~ #touch .on-snow, #hud[data-riding="grind"] ~ #touch .off-rail { display: none; }
   #touch button.on { transform: translate(0.14em, 0.2em); box-shadow: 0.06em 0.08em 0 var(--shadow); background-color: #ffe9a8; }
-  #loading { position: fixed; inset: 0; display: grid; place-items: center; padding: 1em; text-align: center; background: #5d9bd6; color: #fff8e6; font-family: var(--display); font-size: 1.6em; letter-spacing: 0.1em; }
+  #loading { z-index: 4; position: fixed; inset: 0; display: grid; place-items: center; padding: 1em; text-align: center; background: #5d9bd6; color: #fff8e6; font-family: var(--display); font-size: 1.6em; letter-spacing: 0.1em; }
 </style>
 </head>
 <body>

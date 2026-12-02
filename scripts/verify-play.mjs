@@ -4,7 +4,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { withGamePage, freezeWhen } from './review-game.mjs';
+import { withGamePage, freezeWhen, approachRail, mountRail } from './review-game.mjs';
+import { layoutProblems } from './hud-layout.mjs';
 
 const out = resolve(process.argv[2] || 'agent-logs/verify');
 mkdirSync(out, { recursive: true });
@@ -33,6 +34,10 @@ try {
       await page.keyboard.up(key);
       return state();
     };
+    const records = () => page.evaluate(() => Object.fromEntries(
+      Object.entries(localStorage).filter(([key]) => key.startsWith('paper-ski-best-'))
+    ));
+    const recordsBefore = await records();
 
     check('game ready on title', (await state()).phase === 'title');
     await shot('title');
@@ -70,13 +75,16 @@ try {
     check('W tucks', (await hold('w', 0.4)).tuck);
     check('S brakes', (await hold('s', 0.4)).brake);
 
+    const beforeTrick = await state();
     const lip = await page.evaluate(() => {
       const d = window.__game.debug, p = d.course.ramps.find(r => r.line === 'main');
-      d.teleportTo(p.d + p.len - 2.5, p.x);
+      d.teleportTo(p.d - 4, p.x);
       return p.d + p.len;
     });
+    await page.keyboard.down('Space');
     await freezeWhen(page, 's.d >= ' + (lip - 0.7));
-    await page.keyboard.press('Space');
+    await page.keyboard.up('Space');
+    await freezeWhen(page, 's.airborne && s.airTime > 0.04');
     await page.keyboard.press('q');
     await page.keyboard.down('e');
     await page.keyboard.down('d');
@@ -87,22 +95,25 @@ try {
     await shot('jump');
     await freezeWhen(page, '!s.airborne');
     const land = await state();
-    check('tricks bank on landing and kick the speed', land.phase === 'run' && land.flips > 0 && land.grabs > 0 && land.combo > 1 && land.boost > 0);
+    check('clean flip and grab bank points and earn turbo', land.phase === 'run' && land.flips > beforeTrick.flips &&
+      land.grabs > beforeTrick.grabs && land.score > beforeTrick.score && land.turbo > beforeTrick.turbo && land.chainPoints === 0, land);
 
-    const rail = await page.evaluate(() => {
-      const d = window.__game.debug, r = d.course.rails.find(r => r.d > d.game.skier.d + 12) ?? d.course.rails[0];
-      d.teleportTo(r.d - 4, r.x + 1.25);
-      return r;
-    });
-    await page.keyboard.down('ArrowUp');
-    await freezeWhen(page, 's.rail && s.d > ' + (rail.d + 5));
+    const rail = await page.evaluate(() => window.__game.debug.course.rails.find(r =>
+      r.kind === 'origami' && r.line === 'main' && r.d > 350 && r.x === r.endX));
+    await approachRail(page, rail);
+    await freezeWhen(page, `s.d >= ${rail.d + rail.len + 1}`);
+    const pass = await state();
+    check('ground pass by a box awards no grind', pass.phase === 'run' && pass.grinds === land.grinds && pass.rail === null);
+
+    await mountRail(page, rail);
     const grind = await state();
-    check('skiing near a rail catches it and scores a grind', grind.rail === rail.id && grind.grinds > 0 && grind.grind.length > 0);
+    check('Space mounts the box and opens a grind chain', grind.rail === rail.id && grind.chainPoints > 0 && grind.grind.length > 0, grind.grind);
+    await freezeWhen(page, `s.d >= ${rail.d + rail.len - 3}`);
+    const approachEnd = await state();
     await page.keyboard.press('Space');
     await freezeWhen(page, 's.airborne');
     const pop = await state();
-    check('Space pops the rail with a speed burst', pop.rail === null && pop.boost > 0 && pop.speed > grind.speed);
-    await page.keyboard.up('ArrowUp');
+    check('timed Space pops off the rail with a burst', pop.rail === null && pop.boost > 0 && pop.speed > approachEnd.speed);
 
     const cp = await page.evaluate(() => {
       const d = window.__game.debug, cp = d.course.checkpoints[0];
@@ -123,15 +134,116 @@ try {
     await shot('slalom');
     check('course has slalom gates', Number.isFinite(gate.d));
     check('course length is four times the original', split.courseLength === 1680 * 4, split.courseLength);
+    const distance = await page.locator('#sector .distance').textContent();
+    const layout = await page.evaluate(() => window.__game.debug.layout());
+    check('distance and course length fit in the HUD', /[\d.]+\s*\/\s*6\.7\s*km/i.test(distance) &&
+      layoutProblems(layout, 1280, 720).length === 0, distance);
 
-    await page.evaluate(() => window.__game.debug.teleport(window.__game.state().courseLength - 15));
     await page.keyboard.down('ArrowUp');
-    await freezeWhen(page, 'g.phase === "finished"');
+    // Probe the very first finished step inside the page so that the GPU/readback
+    // latency of a software-rendered frame cannot consume the 850 ms window.
+    await page.evaluate(() => {
+      const d = window.__game.debug;
+      d.teleport(d.course.length - 15);
+      d.freezeWhen((s, game) => {
+        if (game.phase !== 'finished') return false;
+        const phases = [];
+        for (const [code, key] of [['Space', ' '], ['Enter', 'Enter'], ['KeyR', 'r'], ['Escape', 'Escape']]) {
+          for (const event of ['keydown', 'keyup']) window.dispatchEvent(new KeyboardEvent(event, { code, key, bubbles: true }));
+          phases.push(game.phase);
+        }
+        document.getElementById('f-replay').click();
+        phases.push(game.phase);
+        window.finishLockPhases = phases;
+        return true;
+      });
+    });
+    await page.waitForFunction(() => window.finishLockPhases, null, { timeout: 30000 });
+    const immediate = await page.evaluate(() => window.finishLockPhases);
     await page.keyboard.up('ArrowUp');
+    check('finish lock protects the card from Space, Enter, R, Esc and Replay', immediate.every(phase => phase === 'finished'), immediate);
     check('reaches finish', (await state()).phase === 'finished');
     await page.evaluate(() => window.__game.debug.freeze(false));
-    await page.waitForTimeout(2300);
+    await page.waitForFunction(() => document.querySelector('#f-grade.in') && !document.querySelector('#f-replay').disabled);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    check('Space mashing after the lock keeps the results open', (await state()).phase === 'finished');
     await shot('finish');
+    const recordState = await state();
+    check('debug finish preserves every real record', recordState.debugRun && JSON.stringify(await records()) === JSON.stringify(recordsBefore));
+    await page.keyboard.press('Enter');
+    check('Enter after the lock starts replay', (await state()).phase === 'countdown');
+
+    await page.evaluate(() => {
+      const d = window.__game.debug;
+      d.skipCountdown(); d.teleportFinish();
+    });
+    await page.waitForFunction(() => window.__game.state().phase === 'finished' && !document.querySelector('#f-back').disabled);
+    await page.getByRole('button', { name: /^choose a run$/i }).press('Enter');
+    check('Enter on Choose a Run returns to run selection', (await state()).phase === 'title');
+
+    const pauseLip = await page.evaluate(() => {
+      const d = window.__game.debug, ramp = d.course.ramps.find(r => r.line === 'main');
+      d.skipCountdown(); d.freeze(true); d.teleport(ramp.d + ramp.len - 3, ramp.x);
+      d.game.skier.speed = 16; d.game.turbo = 1;
+      return ramp.d + ramp.len;
+    });
+    await page.keyboard.down('Space');
+    await freezeWhen(page, 's.lipRamp');
+    await page.keyboard.down('Shift');
+    // Deliver blur after the game's R keydown handler, before a slow render
+    // frame can poll the hold guard or spend the queued Shift.
+    await page.evaluate(() => {
+      window.addEventListener('keydown', () => {
+        window.dispatchEvent(new FocusEvent('blur'));
+        window.__game.debug.freeze(false);
+      }, { once: true });
+    });
+    await page.keyboard.down('r');
+    const blurred = await state();
+    await page.waitForTimeout(700); // longer than the restart guard
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const waiting = await state();
+    const cleared = await page.evaluate(() => {
+      const d = window.__game.debug, s = d.game.skier;
+      return !d.frozen() && !s.lipRamp && !s.charging && s.jumpCharge === 0 && document.querySelector('#guard').hidden;
+    });
+    check('blur with Space, Shift and restart held freezes the clock and cancels the pop and guard',
+      blurred.paused && waiting.paused && waiting.phase === 'run' && blurred.time === waiting.time &&
+      blurred.distance === waiting.distance && waiting.turboFull && cleared);
+
+    await page.evaluate(lip => window.__game.debug.freezeWhen((s, g) =>
+      g.phase !== 'run' || s.popped || g.turbos > 0 || s.d > lip + 15), pauseLip);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__game.debug.frozen(), null, { timeout: 30000 });
+    const resumed = await state();
+    for (const key of ['Space', 'Shift', 'r']) await page.keyboard.up(key);
+    check('resume crosses the lip with the original meter and run, even while the old keys are held',
+      !resumed.paused && resumed.phase === 'run' && resumed.time > waiting.time && resumed.distance > pauseLip + 15 &&
+      resumed.turboFull && resumed.turbos === 0 && (await state()).phase === 'run');
+
+    await page.evaluate(() => window.__game.debug.teleport(8));
+    await page.keyboard.press('Space'); await page.keyboard.press('Shift');
+    await advance(0.05);
+    const fresh = await state();
+    check('fresh Space and Shift after resume jump and spend turbo', fresh.airborne && fresh.turboActive && fresh.turbos === 1);
+    for (const key of ['r', 'Escape', 'Backspace']) await page.keyboard.press(key);
+    check('short R, Escape and Backspace presses leave the race running', (await state()).phase === 'run');
+    await page.keyboard.down('r');
+    await page.waitForFunction(() => window.__game.state().phase === 'countdown', null, { timeout: 10000 });
+    await page.keyboard.up('r');
+    check('holding R resets the race', (await state()).distance < 1);
+    await page.evaluate(() => window.__game.debug.skipCountdown());
+    await page.keyboard.down('Escape');
+    await page.waitForFunction(() => window.__game.state().phase === 'title', null, { timeout: 10000 });
+    await page.keyboard.up('Escape');
+    check('holding Escape returns to run selection', (await state()).phase === 'title');
+    await page.keyboard.press('ArrowRight');
+    const picked = await page.evaluate(() => window.__game.debug.runs().picked);
+    await page.keyboard.press('r');
+    await page.waitForFunction(id => window.__game?.ready && window.__game.state().run === id &&
+      ['run', 'countdown'].includes(window.__game.state().phase), picked, { timeout: 90000 });
+    check('title R starts the highlighted mountain', (await state()).run === picked, picked);
 
     const stats = execFileSync('python3', ['-c', `
 import json, sys, numpy as np

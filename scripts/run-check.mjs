@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Historical v1.4 verifier. Use verify-play.mjs for the current game.
 // Dev tool: the built game (dist/) played start to finish by a small bot through the real keys, then three short
 // set pieces. Usage: node scripts/run-check.mjs <outdir> [query]
 //  1. THE RUN. The bot follows the racing line with a slight weave (it leans in on the pines planted beside the line
@@ -11,7 +12,7 @@
 //  3. BIG AIR. A ramp, popped at the lip, stopped at the lip and at the top of the flight: the helmet must be at least
 //     15 % of the frame higher at the top, the skier at least 12 % of the frame tall.
 //  4. TEN PINES. The skier is sent 0.9 m past ten on-piste pines; the view is tested at nine spots on the way past each.
-//  5. THREE OF 21. A second run that takes the first three gates and goes round all the others: the first miss must
+//  5. THREE GATES. A second run that takes the first three gates and goes round all the others: the first miss must
 //     show the red COMBO BROKEN card (and play the clack-thud), the finish card must stamp a C, say what the gates cost,
 //     and must NOT fly a NEW BEST / NEW RECORDS ribbon (the score is lower than the first run's).
 // Round 5 also samples, on every frame of the run: the gates (debug.gateView(): no gate card within 3 m of the lens in
@@ -219,7 +220,7 @@ try {
   skim.nearMisses = skimAfter.nearMisses - skimBefore.nearMisses;
   skim.crashes = skimAfter.crashes - skimBefore.crashes;
 
-  // ---- 5. three of 21: take the first three gates, go round the rest -----------------------------------------------------
+  // ---- 5. three gates: take the first three gates, go round the rest -----------------------------------------------------
   await page.keyboard.press('KeyR'); await sleep(300);
   await G(() => {
     const D = window.__game.debug, c = D.course, g = D.game; D.setInvincible(true); D.skipCountdown();
@@ -242,7 +243,7 @@ try {
     else await sleep(60);
   }
   await sleep(3400);
-  await page.screenshot({ path: `${OUT}/finish-3-of-21.png` }); shots.push('finish-3-of-21.png');
+  await page.screenshot({ path: `${OUT}/finish-three-gates.png` }); shots.push('finish-three-gates.png');
   const three = await G(() => ({ result: window.__game.debug.game.result, hud: window.__game.debug.hud(), best: window.__game.state().best, sfx: window.__game.debug.sfx().calls, fig: window.__game.debug.figure() }));
   const r3 = three.result || {};
 
@@ -279,8 +280,8 @@ try {
     'rush streaks: saturated in a tuck, pale while cruising': log.rushSatTuck > 0 && log.rushSatCruise <= Math.max(2, log.cruiseFrames * 0.1),
     'gate streak: the counter ran on the combo tag ("GATE xN · STREAK") and reached the whole course': /^GATE x\d+ · STREAK$/.test(log.streakText) && log.streakMax === r.gates,
     'finish card: the best trick is named, and a first clean run flies no NEW RECORDS ribbon': /\d|GRAB/.test(log.hud.tricks) && !/NEW/.test(log.hud.ribbon),
-    'three of 21: a C, the card says what the gates cost, no NEW BEST / NEW RECORDS ribbon (the score is lower)': r3.gatesPassed === 3 && r3.grade === 'C' && three.hud.grade === 'C' && three.hud.ribbon === '' && /NEEDS 15 OF 21/.test(three.hud.tip) && r3.score < r.score && three.best.score === r.score,
-    'three of 21: the first miss showed the red COMBO BROKEN card and played the clack-thud': brokenShot && (three.sfx.thud || 0) >= 1,
+    'three gates: a C, the card says what the gates cost, no NEW BEST / NEW RECORDS ribbon (the score is lower)': r3.gatesPassed === 3 && r3.grade === 'C' && three.hud.grade === 'C' && three.hud.ribbon === '' && three.hud.tip.includes(`NEEDS ${Math.ceil(0.7 * r3.gates)} OF ${r3.gates}`) && r3.score < r.score && three.best.score === r.score,
+    'three gates: the first miss showed the red COMBO BROKEN card and played the clack-thud': brokenShot && (three.sfx.thud || 0) >= 1,
     'finish card: the skier is parked wholly in the frame, right of the card (helmet between 76 % and 95 % of the width)': three.fig.x > 0.76 && three.fig.x < 0.95,
     'big air: the callout screenshot has a visible scene in the centre': airShot.centreStd > 12,
     'big air: the lens tips up 4 to 6.5 degrees': apex.cam.pitch - lip.cam.pitch >= 4 && apex.cam.pitch - lip.cam.pitch <= 6.5,

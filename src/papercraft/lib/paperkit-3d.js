@@ -672,7 +672,7 @@ export function imageCard(img, { height = 3, paper = null, thickness = 0.08, bac
   const cw = Math.max(2, Math.round(sw * scaleDown)), ch = Math.max(2, Math.round(sh * scaleDown));
 
   const frontC = document.createElement('canvas'); frontC.width = cw; frontC.height = ch;
-  const fg = frontC.getContext('2d');
+  const fg = frontC.getContext('2d', { willReadFrequently: true });
   fg.save();
   if (flipX) { fg.translate(cw, 0); fg.scale(-1, 1); }
   fg.drawImage(img, 0, 0, cw, ch);

@@ -2,6 +2,18 @@
 
 All notable changes to Paper Ski are recorded here.
 
+## [1.6.0] - 2026-12-02
+
+- Space crouch-charges a jump. Release at the kicker lip or tap on the last panel for big air. Coasting produces a small hop. To grind, jump and descend onto a nearby rail. Pop off near the end for bonus points and speed.
+- Aligned forward and switch landings absorb any drop on clear snow. Early snow or rail contact cancels an unfinished flip without trick credit. Landing a spin too far sideways on snow still causes a wipeout.
+- Gates, grinds and deliberate tricks build a visible unbanked tally with a multiplier up to ×5. A clean landing, 3.5 seconds between actions, or the finish banks the chain. Crashes and missed gates lose it. Landed tricks and grinds charge the manual Shift turbo.
+- Flat-hop tricks earn 4% of their usual value toward score and turbo. Kicker pops, rail tricks and flights of at least 1.5 seconds earn full value and a speed kick for a clean trick landing.
+- Recalibrated the five-sector grades and set par to four minutes. The time bonus pays 200 points per second under par. The S stamp also requires a fast finish, a large trick or grind bank and at most two crashes. The finish card shows the bonus.
+- The results lock for 0.85 seconds, then Enter activates the focused button or replays by default. Hold R to restart, or Esc or Backspace to return to the menu. R starts the highlighted title card. Leaving the window pauses play.
+- Added distance to the course strip, a jump-charge cue, specific crash causes and feedback for low flip attempts. Spin credit requires a full turn in one direction. The finish stripe and trigger share a 32 m span.
+- Pulled speed shards toward the frame edges and lowered grind sparks behind the bindings. The original printed art and crisp full-frame renderer carry through all five sectors.
+- QA runs have isolated records. Normal play uses a fresh v1.6 record key for each seed. Added the `?low=1` quality alias and keyboard-driven verification and release captures.
+
 ## [1.5.0] - 2026-12-02
 
 - Extended all three descents from 1,680 m to 6,720 m. Four timed checkpoints connect Summit Ridge, Timberline Forest, Midmountain Park, Switchback Village and Final Schuss. The finish card prints all five splits. Each full-length run starts its own record book.
@@ -12,7 +24,7 @@ All notable changes to Paper Ski are recorded here.
 - Normalized custom course seeds. Air tricks must land by the finish line to count. Popping off a rail and wiping out now counts as a single grind.
 
 ## [1.4.0] - 2026-12-02
-- **Gates are the spine of the run.** Clean gates in a row are counted on the combo tag ("GATE x5 · STREAK") and on every gate's points chip. Miss one while a multiplier is running and a red COMBO BROKEN card slams in, the combo tag goes red and reads BROKEN, and you hear a clack and a thud. The grade follows the gates: S needs 19 of 21, A needs 17, B needs 15, and with fewer than 15 the stamp is a C whatever the score. The finish card prints the gates row in red and tells you what the next grade asks for ("GRADE B NEEDS 15 OF 21 GATES").
+- **Gates are the spine of the run.** Clean gates in a row are counted on the combo tag ("GATE x5 · STREAK") and on every gate's points chip. Miss one while a multiplier is running and a red COMBO BROKEN card slams in, the combo tag goes red and reads BROKEN, and you hear a clack and a thud. The finish stamp uses the course’s gate count, with 90%, 80% and 70% cutoffs for S, A and B. The finish card shows the next gate target.
 - **Records are only records when they beat one.** The NEW BEST SCORE / NEW FASTEST TIME / NEW RECORDS ribbon flies only when a run beats an earlier record on that course. A first run that earns a B or better on merit gets a FIRST RUN ON THE BOARD! ribbon instead; a first run stamped C, or one the missed gates held down, gets none.
 - **GATE SMASH is a real pole clip.** Brush a pole on the inside of the gap and it snaps flat in a burst of long paper splinters, with a crack, a jolt of the camera and 100 bonus points times your combo. The gate magnet now eases you only as far as the pole, so a gate it saves for you is a smash.
 - **Nothing lies across the bottom of the screen after a gate.** Each gate is now two halves on their own poles. As you come through they swing open like doors and fold away under the snow; the big red and cream arch no longer sweeps under the camera.
@@ -43,7 +55,7 @@ All notable changes to Paper Ski are recorded here.
 - **Nothing blocks the view.** Any tree, pennant or marker the camera would fly through slaps flat on its hinge as you pass. Gates fold flat, away down the hill, the moment you go through (or past) them.
 - **One gate design, and it is fair.** Every gate is two tall striped poles with a pennant arch and a fat chevron on the snow, red and blue in turn. The gap is a third wider, a trail of small paper chevrons in the next gate's colour marks the racing line, a light magnet eases you into the gap if you are about to clip a pole (it never fights your steering), and an arrow card points the way when the next gate is off screen.
 - **Much faster.** Cruising reads about 80 km/h, a tuck about 115, turbo about 145, and you are up to speed in a couple of seconds. Turbo fires with a white paper flash, a kick of the lens and a shake; the rush strips double in number and length at speed and turn orange and yellow in turbo. Big landings throw shockwave rings of paper shards sized by your air time. Trick air now flies straight, so spinning no longer drags you off the next gate.
-- **A longer run** (1.7 km, 21 gates, four ramps, four mogul fields) to match the speed: about a minute flat out.
+- **A longer run** (1.7 km, four ramps and four mogul fields) to match the speed: about a minute flat out.
 - **More craft in the snow.** Scored fold lines on every fold of the sheet (deep lilac in the valleys, scuffed white on the ridges), cut-paper snow drifts, sparkle flecks, orange accordion-fold safety net and striped marker poles along the piste, moguls shaded as folded card.
 - **Crashes hit harder.** A beat of slow motion, a red-and-yellow CRASH! card, skis and poles flying as big paper shards.
 - **A finish card that reads like an arcade results screen.** Time, Gates, Biggest Air, Best Spin, Best Combo and Near Misses flip in one row at a time, the score counts up, and a grade (S, A, B or C) is stamped on with a thump.

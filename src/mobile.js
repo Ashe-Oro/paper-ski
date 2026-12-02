@@ -5,8 +5,8 @@ export function isMobile(params = new URLSearchParams(location.search)) {
   return 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
 }
 
-/** held tracks continuous controls. onJump, onFlip and onTap capture taps between physics steps. */
-export function createMobile({ root = document.body, held, onJump, onFlip, onTap }) {
+/** held tracks continuous controls. The action is chosen on contact, so holding tuck through takeoff never starts a grab. */
+export function createMobile({ root = document.body, held, airborne, onJump, onRelease, onCancel, onFlip }) {
   const el = document.createElement('div');
   el.id = 'touch';
   const arrow = (rot) => `<svg viewBox="0 0 24 24" style="transform:rotate(${rot}deg)"><path d="M5 12l11-8v16z" fill="currentColor"/></svg>`;
@@ -26,22 +26,38 @@ export function createMobile({ root = document.body, held, onJump, onFlip, onTap
       </div>
     </div>`;
   root.appendChild(el);
+  const contacts = new Map();
+  function clearButton(b) {
+    held.delete(contacts.get(b).action);
+    contacts.delete(b); b.classList.remove('on');
+  }
   for (const b of el.querySelectorAll('button')) {
     const a = b.dataset.a;
     const down = (e) => {
+      if (contacts.has(b)) return;
       e.preventDefault(); e.stopPropagation();
       try { b.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
       b.classList.add('on');
-      if (a === 'jump') onJump();
-      else if (a === 'flip' && onFlip) onFlip();
-      else held.add(a);
+      const action = airborne() && a === 'brake' ? 'tail' : airborne() && a === 'tuck' ? 'grab' : a;
+      contacts.set(b, { action, pointerId: e.pointerId });
+      held.add(action);
+      if (action === 'jump') onJump();
+      if (action === 'flip') onFlip();
     };
-    const up = (e) => { e.preventDefault(); b.classList.remove('on'); held.delete(a); };
+    const up = (e) => {
+      const contact = contacts.get(b);
+      if (!contact || contact.pointerId !== e.pointerId) return;
+      e.preventDefault(); clearButton(b);
+      if (contact.action === 'jump') {
+        if (e.type === 'pointerup') onRelease();
+        else onCancel();
+      }
+    };
     b.addEventListener('pointerdown', down);
     b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
-  // a tap anywhere else starts / restarts
-  addEventListener('pointerdown', (e) => { if (!e.target.closest('#touch button')) onTap(); });
-  return { el };
+  return { el, clear(action) {
+    for (const [b, contact] of contacts) if (!action || contact.action === action) clearButton(b);
+  } };
 }

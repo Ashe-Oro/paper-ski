@@ -1,7 +1,7 @@
 // Paper Ski: the skier's physics. Pure functions over a plain state object (physics.test.js).
 // Arcade model: the skier slides down the fall line, carving turns the heading away from it (slower, sideways),
-// tuck cuts drag, snowplow brakes, Space pops into the air (ramps and moguls throw the skier further).
-import { centreX, featureHeight, rampAt, railX, cellOf, hitObstacle, HALF_W, EDGE } from './course.js';
+// Tuck cuts drag, snowplow brakes. Space charges on approach and pops at the lip.
+import { centreX, featureHeight, snowContact, snowLegEnds, rampAt, rampSideExit, railX, cellOf, obstacleContact, pisteEdgeContact, pisteX, pointOnLeg, HALF_W, FINISH_HALF } from './course.js';
 
 export const PHYS = {
   pull: 9.0,            // acceleration down the fall line (m/s^2): up to speed in a couple of seconds
@@ -12,21 +12,22 @@ export const PHYS = {
   maxHeading: 0.62,     // radians off the fall line at full steer
   headingRate: 5.2, steerRate: 12, airSteer: 0.2, trickStraighten: 0.3,   // trick air: Left / Right spin, the flight squares up to the fall line
   gravity: 13,          // in the air, relative to the slope
-  jump: 4.9, rampPop: 3.4, lipBoost: 1.0, lipMax: 7.5, popMax: 11.3, popSpeed: 0.04, popTurbo: 0.7,   // ramps are explosive: 2 s and more of hang time when popped
-  coyote: 0.3,          // Space this long after rolling off a lip still pops the jump
+  jump: 5.8, chargeTime: 0.5, chargePop: 1.3,
+  rampPop: 10.5, popSpeed: 0.04, popTurbo: 0.7, lipWindow: 3.5, coastPop: 1.1,
+  coyote: 0.2,          // a deliberate pop still works just after rolling over a lip
   spinRate: Math.PI * 2 / 0.78, spinAccel: 26, spinTuck: 1.32,   // tucking in the air spins faster (a 1080 needs it)   // the air trick: hold Left / Right to spin, about 0.8 s a turn
   spinSnap: 0.3,        // seconds before touchdown the spin stops listening and squares up for the landing
   spinSafe: 1.20,       // within 69 degrees of straight or switch is landable
   flipTime: 0.62, flipSafe: 1.05,   // a committed front flip, with 60 degrees of landing forgiveness
-  railReach: 2.2, railAirReach: 2.7, railCatch: 0.42, railPop: 5.8,
-  railKick: 5.8, trickKick: 4.5, nearKick: 3.5, boostTime: 0.85, maxSpeed: 53,
+  railReach: 0.78, railPop: 5.8, railPopWindow: 0.35,
+  railKick: 5.8, trickKick: 4.5, boostTime: 0.85, maxSpeed: 53,
   edgeArm: 0.34, edgeWindow: 0.7, edgeBleed: 0.05, edgeMinSpeed: 8,   // snapping from one hard carve to the other: the edges bite
-  turboPush: 10.5, turboKick: 5, turboTime: 3.0,   // extra thrust sustains a ~205 km/h turbo tuck
+  turboPush: 10.5, turboKick: 8, turboTime: 3.0,   // a sharp 35 km/h lunge, then a sustained ~205 km/h turbo tuck
   airPull: 0.25, airDrag: 0.06,   // in the air: a share of the pull, a little drag (a flight holds its speed, it does not add much)
   softDrag: 0.8,       // per metre off the piste
   crashTime: 1.25, invulnTime: 1.6, recoverSpeed: 5,
   minAir: 0.12,         // a hop shorter than this never counts as air
-  grabHold: 0.3,        // seconds a grab (Up = mute, Down = tail, in trick air) must be held to count
+  grabHold: 0.3,        // seconds an explicit grab must be held to count
 };
 
 /** What the HUD speedometer reads for a speed in m/s: arcade km/h (a little generous, like every arcade racer). */
@@ -37,9 +38,10 @@ export function createSkier(d = 0, x = centreX(d)) {
   return { x, d, speed: 0, heading: 0, steer: 0, tuck: false, brake: false,
     air: 0, vy: 0, ground: 0, groundVy: 0, airborne: false, airTime: 0, offRamp: false, popped: false, fromRail: false,
     crashT: 0, invuln: 0, spin: 0, turboT: 0,
-    spinA: 0, spinV: 0, spins: 0, lipT: 9, edgeSide: 0, edgeT: 9,
+    spinA: 0, spinV: 0, spinProgress: 0, spins: 0, lipT: 9, edgeSide: 0, edgeT: 9,
+    charging: false, jumpCharge: 0, lipRamp: null, lipImpulse: 0, lipFlip: false,
     grab: '', grabT: 0, grabMask: 0, grabs: 0, flipA: 0, flipActive: false, flips: 0,
-    rail: null, lastRail: null, railOffset: 0, railLift: 0, grindName: '', grindDistance: 0, boostT: 0 };
+    rail: null, lastRail: null, railOffset: 0, grindName: '', grindDistance: 0, boostT: 0 };
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -50,43 +52,77 @@ export function boostSkier(s, kick) {
   s.boostT = PHYS.boostTime;
 }
 
+export function cancelJump(s) {
+  s.charging = false; s.jumpCharge = 0;
+  s.lipRamp = null; s.lipImpulse = 0; s.lipFlip = false;
+}
+
 export function resetTricks(s) {
-  s.spinA = 0; s.spinV = 0; s.spins = 0;
+  s.spinA = 0; s.spinV = 0; s.spinProgress = 0; s.spins = 0;
   s.flipA = 0; s.flipActive = false; s.flips = 0;
   s.grab = ''; s.grabT = 0; s.grabMask = 0; s.grabs = 0;
 }
 
-function catchRail(s, course, height) {
-  if (s.airborne && s.vy > 0) return null;
-  let best = null, gap = s.airborne ? PHYS.railAirReach : PHYS.railReach;
-  const rails = course.railCells ? course.railCells.get(cellOf(s.d)) : course.rails;
-  if (!rails) return null;
-  for (const rail of rails) {
-    if (rail === s.lastRail || s.d < rail.d || s.d >= rail.d + rail.len) continue;
-    if (height > rail.h + PHYS.railCatch) continue;
-    const offset = Math.abs(s.x - railX(rail, s.d));
-    if (offset <= gap) { best = rail; gap = offset; }
+function flightContact(course, from, to, canGrind, lastRail, takingOff) {
+  const { d: d0, x: x0, height: height0 } = from, height1 = to.height;
+  // At takeoff the skis already touch the support. Allow them to separate,
+  // while still sweeping for a rising panel or another surface in this tick.
+  const lift = takingOff ? 1e-10 : 0;
+  let fraction = snowContact(course, d0, x0, height0 + lift, to.d, to.x, height1 + lift, to.piste);
+  let deck = null, gap = PHYS.railReach;
+  if (canGrind && height1 < height0) {
+    for (let cell = cellOf(d0); cell <= cellOf(to.d); cell++) {
+      const rails = course.railCells ? course.railCells.get(cell) : course.rails;
+      for (const rail of rails || []) {
+        if (rail === lastRail || height0 < rail.h || height1 > rail.h) continue;
+        const f = (height0 - rail.h) / (height0 - height1);
+        const d = d0 + (to.d - d0) * f;
+        if (f > fraction || d < rail.d || d >= rail.d + rail.len) continue;
+        const offset = Math.abs(pointOnLeg(from, to, f).x - railX(rail, d));
+        if (offset > PHYS.railReach || (f === fraction && offset > gap)) continue;
+        fraction = f; deck = rail; gap = offset;
+      }
+    }
   }
-  return best;
+  return fraction <= 1 ? { point: pointOnLeg(from, to, fraction), rail: deck } : null;
+}
+
+// On a Q press, fly a copy through the next full turn using the current inputs.
+function tryFlip(s, input, course, dt, ev, airDt = 0) {
+  if (s.flipActive) return;
+  if (dt > 0 && s.air > 0) {
+    const flight = { ...s };
+    const held = { steer: input.steer, tuck: s.tuck, brake: s.brake };
+    const finish = flight.airTime + PHYS.flipTime - airDt;
+    while (flight.airTime < finish && flight.airborne) {
+      stepSkier(flight, held, course, dt, { invincible: true, stopAtTouchdown: true });
+    }
+    if (flight.airTime >= finish) { s.flipActive = true; return; }
+  }
+  ev.push({ type: 'toolow' });
 }
 
 /**
- * Advance the skier by dt seconds. Jump and flip are presses, steer, tuck, brake and grab are held.
- * opts: { invincible, coast (after the finish line: no input, snowplow to a stop) }.
- * Left / Right spin, E grabs, Q starts a forward flip. Up/Down retain their original ramp grabs.
+ * Advance the skier by dt seconds. Jump and flip are presses. A held jump charges until release.
+ * opts: invincible, stopAtFinish, stopAtTouchdown (flip forecast), coast (snowplow after the finish), path (optional output
+ * array of { d, x, height, t } points; t is the elapsed fraction of the tick,
+ * piste and snow describe lateral and height constraints on the incoming leg).
+ * Left / Right spin during deliberate air, E grabs, Q starts a forward flip.
  */
 export function stepSkier(s, input, course, dt, opts = {}) {
   const ev = [], P = PHYS;
   const crashed = s.crashT > 0;
   let steerIn = clamp(input.steer || 0, -1, 1), tuck = !!input.tuck, brake = !!input.brake, jump = !!input.jump;
-  if (crashed || opts.coast) { steerIn = 0; tuck = false; jump = false; brake = !!opts.coast; }
+  if (crashed || opts.coast) {
+    steerIn = 0; tuck = false; jump = false; brake = !!opts.coast; cancelJump(s);
+  }
   if (brake) tuck = false;
   s.tuck = tuck; s.brake = brake;
   s.steer += (steerIn - s.steer) * (1 - Math.exp(-dt * P.steerRate));
   if (Math.abs(s.steer) < 1e-4) s.steer = 0;
 
   // heading follows the steering (weakly in the air), speed follows the slope
-  const trickAir = s.airborne && (s.offRamp || s.popped || s.fromRail);
+  const trickAir = s.airborne && (s.popped || s.fromRail);
   const authority = s.airborne ? (trickAir ? P.trickStraighten : P.airSteer) : 1;
   // A popped trick flies straight. On a natural lip or rail exit the player can still aim the landing.
   const steerShare = trickAir ? (s.popped ? 0 : 0.48) : 1;
@@ -118,141 +154,299 @@ export function stepSkier(s, input, course, dt, opts = {}) {
   s.speed = clamp(s.speed + a * dt, 0, P.maxSpeed);
   if (brake && !opts.coast && s.speed < P.brakeFloor && a < 0) s.speed = Math.min(s.speed - a * dt, P.brakeFloor);
 
-  const d0 = s.d;
-  s.x += s.speed * Math.sin(s.heading) * dt;
-  s.d += s.speed * Math.cos(s.heading) * dt;
-  // the hard edge of the run: pushed back toward the piste
-  const c = centreX(s.d), off = s.x - c;
-  if (Math.abs(off) > EDGE) { s.x = c + Math.sign(off) * EDGE; if (Math.sign(s.heading) === Math.sign(off)) s.heading *= 0.5; }
-
-  // Keep the arrival offset and ease the boots onto the rail. A popped rail cannot catch its own pop-off.
-  let pop = null;
-  if (s.rail) {
-    const rail = s.rail;
-    s.grindDistance += Math.max(0, Math.min(s.d, rail.d + rail.len) - d0);
-    const settle = Math.exp(-dt * 18);
-    s.railOffset *= settle; s.railLift *= settle;
-    s.x = railX(rail, s.d) + s.railOffset;
-    if (jump || s.d >= rail.d + rail.len) {
-      pop = rail; s.lastRail = rail; s.rail = null;
-      boostSkier(s, P.railKick);
-      ev.push({ type: 'railpop', rail, name: s.grindName, distance: s.grindDistance, boosted: true });
-      s.grindName = '';
+  const d0 = s.d, x0 = s.x;
+  const endD = d0 + s.speed * Math.cos(s.heading) * dt;
+  let point = { d: d0, x: x0, height: s.ground + s.air, t: 0 };
+  let endX = x0 + s.speed * Math.sin(s.heading) * dt;
+  let edge = null, piste = null;
+  function setFreePath(x) {
+    endX = x;
+    edge = pisteEdgeContact(point.d, point.x, endD, endX);
+    piste = null;
+    if (edge) {
+      edge.t = point.t + (1 - point.t) * edge.t;
+      piste = { d: point.d, x: point.x, slope: endD === point.d ? 0 : (endX - point.x) / (endD - point.d) };
+      endX = pisteX(piste, endD);
     }
   }
-  if (s.lastRail && s.d > s.lastRail.d + s.lastRail.len) s.lastRail = null;
+  if (!s.rail) setFreePath(endX);
+  opts.path?.push(point);
+  const canHit = !crashed && !opts.coast && !opts.invincible && s.invuln <= dt;
+  const vulnerableAt = dt > 0 ? s.invuln / dt : 0;
+  let obstacle = null, atFinish = false;
 
-  // Ground, jumps, landings. While descending, check the deck before the snow under it.
-  const snow = featureHeight(course, s.d, s.x);
-  const nextHeight = s.airborne ? s.ground + s.air + (s.vy - P.gravity * dt) * dt : snow;
-  const incoming = !s.rail && !pop && !crashed && !opts.coast && (s.airborne || !jump)
-    ? catchRail(s, course, nextHeight) : null;
-  const g1 = s.rail ? s.rail.h + s.railLift : incoming ? incoming.h : snow;
-  const boardslide = incoming && Math.abs(Math.sin(s.spinA)) > 0.65;
-  const popMax = P.popMax + P.popSpeed * s.speed + (s.turboT > 0 ? P.popTurbo : 0);   // faster in = a little more air
-  let wipeout = false;
+  function legEnd(d, x, t, height) {
+    const end = { d, x, height, t };
+    if (piste && (!edge || point.t >= edge.t)) end.piste = piste;
+    return end;
+  }
+
+  // Visit each leg in order: support up to takeoff, free flight up to first
+  // contact, then the remaining ride on the contacted snow or rail.
+  function travel(next) {
+    if (opts.stopAtFinish && point.d <= course.length && next.d > course.length) {
+      const stripe = pointOnLeg(point, next, (course.length - point.d) / (next.d - point.d));
+      if (Math.abs(stripe.x - centreX(course.length)) <= FINISH_HALF) {
+        next = { ...stripe, d: course.length };
+        atFinish = true;
+      }
+    }
+    const { t } = next;
+    if (canHit && t >= vulnerableAt) {
+      const lo = vulnerableAt > point.t ? (vulnerableAt - point.t) / (t - point.t) : 0;
+      const hit = obstacleContact(course, point, next, lo);
+      if (hit) {
+        obstacle = hit.obstacle;
+        next = pointOnLeg(point, next, hit.fraction);
+      }
+    }
+    point = next;
+    opts.path?.push(point);
+    s.d = point.d; s.x = point.x;
+    s.ground = s.airborne ? featureHeight(course, point.d, point.x) : point.height;
+    s.air = Math.max(0, point.height - s.ground);
+    if (edge && point.t >= edge.t && point.d >= edge.d) {
+      if (Math.sign(s.heading) === edge.side) s.heading *= 0.5;
+      edge = null;
+    }
+  }
+
+  // Ride the real surface until its first downward step, including a feature
+  // entered after touchdown. A covered lip still has snow beneath the skis.
+  function rideSnow() {
+    function rideTo(end) {
+      for (const next of snowLegEnds(course, point, end)) {
+        travel(next);
+        if (obstacle || atFinish) return null;
+        if (next.departingRamp && !crashed && !opts.coast) return next.departingRamp;
+      }
+      return null;
+    }
+    if (edge && edge.t > point.t && edge.t < 1) {
+      const departure = rideTo({ ...edge });
+      if (departure || obstacle || atFinish) return departure;
+    }
+    return rideTo(legEnd(endD, endX, 1));
+  }
+
+  function fly(canGrind, takingOff = false) {
+    const start = point, height = start.height + s.vy * (dt * (1 - start.t));
+    function flyTo(to) {
+      const contact = flightContact(course, point, to, canGrind, s.lastRail, takingOff && point === start);
+      travel(contact?.point ?? to);
+      return contact;
+    }
+    let contact;
+    if (edge && edge.t > point.t && edge.t < 1) {
+      contact = flyTo({ ...edge, height: start.height + s.vy * dt * (edge.t - start.t) });
+    }
+    if (!contact && !obstacle && !atFinish) contact = flyTo(legEnd(endD, endX, 1, height));
+    if (!contact || obstacle || atFinish) return null;
+    const deck = contact.rail;
+    // A raised side can meet the skis below its top. The following ride
+    // starts on that top at the contact position.
+    const support = deck ? deck.h : featureHeight(course, point.d, point.x);
+    if (support !== point.height) travel({ d: point.d, x: point.x, t: point.t, height: support });
+    s.air = 0;
+    return contact;
+  }
+
+  function crash() {
+    s.ground = !obstacle && incoming ? incoming.h : featureHeight(course, s.d, s.x);
+    s.air = obstacle ? Math.max(0, point.height - s.ground) : 0;
+    s.airborne = s.air > 0;
+    s.crashT = P.crashTime; s.spin = 0; s.speed *= 0.55; s.tuck = s.brake = false; s.turboT = s.boostT = 0;
+    if (s.rail) s.lastRail = s.rail;
+    s.rail = null; s.grindName = '';
+    resetTricks(s);
+    cancelJump(s); s.popped = false; s.fromRail = false;
+    ev.push(obstacle ? { type: 'crash', obstacle, cause: `${obstacle.kind === 'net' ? 'FENCE' : obstacle.kind.toUpperCase()} HIT` }
+      : { type: 'crash', obstacle: null, wipeout: true, cause: 'BAD LANDING' });
+    return ev.filter(e => e.type !== 'land' && e.type !== 'grind');
+  }
+  s.invuln = Math.max(0, s.invuln - dt);
+
+  if (s.lastRail && d0 > s.lastRail.d + s.lastRail.len) s.lastRail = null;
+
+  let incoming = null;
+  const ramp = !s.airborne && !s.rail ? rampAt(course, d0, x0) : null;
+  const atLip = ramp && d0 >= ramp.d + ramp.len - P.lipWindow && d0 <= ramp.d + ramp.len;
+  if (jump && input.jumpHeld && !atLip && !s.airborne && !s.rail) {
+    s.charging = true; jump = false;
+  }
+  if (s.charging) {
+    jump = !!input.jumpReleased;
+    if (jump) s.charging = false;
+    else if (!input.jumpHeld) cancelJump(s);
+    else s.jumpCharge = Math.min(1, s.jumpCharge + dt / P.chargeTime);
+  }
+  const chargeLift = s.jumpCharge * P.chargePop;
+  const lipPop = P.rampPop + P.popSpeed * s.speed + chargeLift + (s.turboT > 0 ? P.popTurbo : 0);
+  if (!s.charging) s.jumpCharge = 0;
+  if (s.lipRamp && s.lipRamp !== ramp) cancelJump(s);
+  if (jump && atLip) {
+    // Catch a press anywhere on the last folded panel. Leave from the top
+    // even at turbo speed, when the rising deck could otherwise swallow the pop.
+    s.lipRamp = ramp; s.lipImpulse = lipPop; s.lipFlip = !!input.flip; jump = false;
+  }
+  // Every takeoff starts at the last swept point, with only the unused part
+  // of the step left to fly. A new contact returns control to the ride loop.
+  function launch(vy, popped, offRamp, fromRail, flip = false) {
+    const lip = offRamp && !popped, startT = point.t;
+    s.airborne = true; s.fromRail = fromRail; s.popped = popped; s.offRamp = offRamp; s.vy = vy;
+    s.airTime = 0; resetTricks(s); s.lipT = lip ? 0 : 9;
+    const contact = fly(false, true);
+    ev.push({ type: 'jump', ramp: offRamp, ...(lip ? { lip: true } : {}) });
+    if (!popped) {
+      s.airTime += (point.t - startT) * dt;
+      s.lipT += s.airTime;
+    }
+    if (obstacle || atFinish) return;
+    if (contact || s.air <= 0) {
+      s.airborne = false; s.air = 0; s.vy = 0; s.ground = point.height;
+    }
+    if (flip && popped) tryFlip(s, input, course, dt, ev);
+  }
+
+  function rideRail(manualPop) {
+    const rail = s.rail, tip = rail.d + rail.len, start = point;
+    if (!manualPop) {
+      const d = Math.max(start.d, Math.min(endD, tip));
+      const t = d < endD ? start.t + (1 - start.t) * (d - start.d) / (endD - start.d) : 1;
+      // A new catch retains its arrival offset. Established riders settle
+      // towards the deck centre only for the time they spend on it.
+      const offset = rail === incoming ? s.railOffset : s.railOffset * Math.exp(-18 * dt * (t - start.t));
+      travel({ d, x: railX(rail, d) + offset, t, height: rail.h });
+      s.railOffset = point.x - railX(rail, point.d);
+      s.grindDistance += point.d - start.d;
+      if (obstacle || atFinish || endD < tip) return;
+    }
+    const timed = manualPop && tip - point.d <= Math.max(2, s.speed * P.railPopWindow);
+    ev.push({ type: 'railpop', rail, name: s.grindName, distance: s.grindDistance, timed });
+    s.lastRail = rail; s.rail = null; s.grindName = '';
+    const slope = (rail.endX - rail.x) / rail.len;
+    s.heading = Math.atan(slope);
+    setFreePath(point.x + (endD - point.d) * slope);
+    launch(manualPop ? P.railPop : 0, manualPop, false, true, input.flip);
+  }
+
   if (!s.airborne) {
-    const gv = dt > 0 ? (g1 - s.ground) / dt : 0;
-    const ramp = rampAt(course, d0, s.x);
-    const launch = (vy, popped, offRamp, lip) => {
-      s.airborne = true; s.fromRail = !!pop; s.popped = popped; s.offRamp = offRamp; s.vy = vy;
-      s.air = s.ground - g1 + s.vy * dt; s.airTime = 0; resetTricks(s); s.lipT = lip ? 0 : 9;
-      s.flipActive = !!input.flip;
-      ev.push({ type: 'jump', ramp: offRamp, ...(lip ? { lip: true } : {}) });
-    };
-    if (pop) launch(P.railPop, jump, false, false);
-    else if (s.rail || incoming) { s.air = 0; s.vy = 0; }
-    else if (jump) {
-      const off = !!ramp || s.ground > 0.25;
-      launch(Math.min(popMax, P.jump + Math.max(0, Math.min(s.groundVy, P.lipMax)) + (off ? P.rampPop : 0)), true, off, false);
-    } else if (s.groundVy > 1.2 && gv < s.groundVy - P.gravity * dt - 2.5) {
-      // the ground falls away under a rising skier: the lip of a ramp or the crest of a mogul
-      launch(Math.min(s.groundVy * (ramp ? P.lipBoost : 1), P.lipMax), false, !!ramp, true);
-    } else { s.air = 0; s.vy = 0; }
-    s.groundVy = s.rail || incoming || pop ? 0 : gv;
-    if (s.airborne && s.air <= 0) { s.airborne = false; s.air = 0; s.vy = 0; }
+    const ground = s.rail ? s.rail.h : featureHeight(course, endD, endX);
+    const gv = dt > 0 ? (ground - s.ground) / dt : 0;
+    if (s.rail) {
+      s.groundVy = 0;
+      rideRail(jump);
+    } else {
+      // A continuous downslope can shed the skis at the crest. At a ramp
+      // exit, ride to the lip or side before taking off.
+      if (jump) launch(P.jump + chargeLift + clamp(gv, 0, 1), true, false, false, input.flip);
+      else if (!crashed && !opts.coast && s.ground > ground + 0.02 && s.groundVy >= 0) {
+        const onRamp = ramp && d0 >= ramp.d && d0 <= ramp.d + ramp.len;
+        if (!onRamp || (endD <= ramp.d + ramp.len && rampSideExit(ramp, d0, x0, endD, endX, piste) === Infinity)) {
+          launch(0, false, false, false);
+        }
+      }
+      s.groundVy = gv;
+    }
   } else {
     // a late Space just after rolling off the lip still pops the jump (coyote time)
-    if (jump && !s.popped && s.lipT < P.coyote) { s.popped = true; s.vy = Math.min(popMax, s.vy + P.jump + (s.offRamp ? P.rampPop : 0)); ev.push({ type: 'jump', ramp: s.offRamp, late: true }); }
-    s.lipT += dt;
+    if (jump && !s.popped && s.lipT < P.coyote) { s.popped = true; s.vy = lipPop; ev.push({ type: 'jump', ramp: s.offRamp, late: true }); }
     s.vy -= P.gravity * dt;
-    s.air += s.ground - g1 + s.vy * dt;   // air is measured above whatever is underneath now
-    s.airTime += dt;
-    // Hold Left / Right to spin; let go, or come close to the snow, and the spin
-    // runs on to a full turn, hurrying if the landing is near
+    const touchdown = fly(s.popped && !crashed && !opts.coast);
+    const airDt = dt * point.t;
+    incoming = touchdown?.rail;
+    s.airTime += airDt;
+    s.lipT += airDt;
+    if (obstacle) return crash();
     const tLand = (s.vy + Math.sqrt(Math.max(0, s.vy * s.vy + 2 * P.gravity * Math.max(0, s.air)))) / P.gravity;
-    // E grabs on any jump. Up/Down retain the original ramp and mogul shortcuts.
-    const explicitGrab = input.grab === 'tail' ? 'tail' : input.grab ? 'mute' : '';
-    const rampGrab = s.offRamp ? (brake ? 'tail' : tuck ? 'mute' : '') : '';
-    const grab = !crashed && !opts.coast && tLand > 0.17 ? explicitGrab || rampGrab : '';
+    const doingTricks = (s.popped || s.fromRail) && !crashed && !opts.coast;
+    const grab = doingTricks && input.grab && tLand > 0.17 ? (input.grab === 'tail' ? 'tail' : 'mute') : '';
     if (grab !== s.grab) { s.grab = grab; s.grabT = 0; }
     else if (grab) {
-      s.grabT += dt;
+      s.grabT += airDt;
       const bit = grab === 'mute' ? 1 : 2;
       if (s.grabT >= P.grabHold && !(s.grabMask & bit)) { s.grabMask |= bit; s.grabs++; ev.push({ type: 'grab', kind: grab, n: s.grabs }); }
     }
-    if (!crashed && (s.flipActive || input.flip)) {
-      s.flipActive = true;
+    if (input.flip && !crashed && !opts.coast) {
+      if (doingTricks) tryFlip(s, input, course, dt, ev, airDt);
+      else ev.push({ type: 'toolow' });
+    }
+    if (doingTricks && s.flipActive) {
       const end = (s.flips + 1) * TURN;
-      s.flipA = Math.min(end, s.flipA + TURN * dt / P.flipTime);
+      s.flipA = Math.min(end, s.flipA + TURN * airDt / P.flipTime);
       if (s.flipA >= end) { s.flips++; s.flipActive = false; ev.push({ type: 'flip', n: s.flips }); }
     }
-    if (!crashed) {
-      const turn = Math.PI * 2;
-      const held = Math.abs(steerIn) > 0.3 && tLand > P.spinSnap;
-      let want = 0;
-      if (held) want = Math.sign(steerIn) * P.spinRate * (input.tuck ? P.spinTuck : 1);
-      else if (s.spinA !== 0 || Math.abs(s.spinV) > 0.01) {
-        const dir = Math.sign(s.spinV) || Math.sign(s.spinA) || 1, f = (s.spinA * dir) / turn, part = f - Math.floor(f + 1e-6);
-        const goal = (part > 0.3 ? Math.ceil(f - 1e-6) : Math.floor(f + 1e-6)) * turn * dir, left = goal - s.spinA;
-        if (Math.abs(left) < 0.03) { s.spinA = goal; s.spinV = 0; want = 0; }
-        else want = Math.sign(left) * Math.min(P.spinRate * 1.8, Math.max(2 + Math.abs(left) * 6, Math.abs(left) / Math.max(0.03, tLand - 0.06)));
+    if (doingTricks && Math.abs(steerIn) > 0.3 && tLand > P.spinSnap) {
+      const want = Math.sign(steerIn) * P.spinRate * (tuck ? P.spinTuck : 1);
+      // The opposite edge checks the current rotation quickly. A reversal
+      // cannot coast through and claim the last few degrees of a turn.
+      const accel = P.spinAccel * (want * s.spinV < 0 ? 2 : 1);
+      s.spinV += clamp(want - s.spinV, -accel * airDt, accel * airDt);
+      const rotation = s.spinV * airDt;
+      s.spinA += rotation;
+      if (s.spinProgress * want < 0) s.spinProgress = 0;
+      if (rotation * want > 0) s.spinProgress += rotation;
+      if (Math.abs(s.spinProgress) >= TURN) {
+        s.spinProgress -= Math.sign(rotation) * TURN;
+        ev.push({ type: 'spin', n: ++s.spins });
       }
-      const dv = want - s.spinV, lim = P.spinAccel * (held ? 1 : 2.5) * dt;
-      s.spinV += Math.max(-lim, Math.min(lim, dv));
-      s.spinA += s.spinV * dt;
-      const n = Math.floor(Math.abs(s.spinA) / turn + 0.04);
-      if (n > s.spins) { s.spins = n; ev.push({ type: 'spin', n }); }
+    } else {
+      s.spinV = 0;
+      if (tLand <= P.spinSnap) {
+        // Square up forward or switch. Landing assistance never earns degrees of spin.
+        const goal = Math.round(s.spinA / Math.PI) * Math.PI;
+        s.spinA += clamp(goal - s.spinA, -P.spinRate * airDt, P.spinRate * airDt);
+      }
     }
-    if (incoming || s.air <= 0) {
+    if (touchdown) {
+      const boardslide = incoming && Math.abs(Math.sin(s.spinA)) > 0.65;
+      // The skis absorb the vertical impact and carry their downhill speed through contact.
       s.air = 0; s.vy = 0; s.airborne = false; s.groundVy = 0;
-      const offAxis = Math.abs(s.spinA - Math.round(s.spinA / Math.PI) * Math.PI);
-      const flipTilt = Math.abs(s.flipA - Math.round(s.flipA / TURN) * TURN);
-      const spins = s.spins, flips = Math.round(s.flipA / TURN);
-      if (s.airTime >= P.minAir && !crashed) {
-        if (((!incoming && offAxis > P.spinSafe) || flipTilt > P.flipSafe) && !opts.invincible && !opts.coast) wipeout = true;
-        else ev.push({ type: 'land', airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins, flips,
-          grabs: s.grabs, grabMask: s.grabMask, onRail: !!incoming });
+      if (!crashed) {
+        // spinA is relative to the direction of travel. Snow accepts forward and switch landings.
+        // Rails also accept sideways boardslides. Both surfaces require an upright flip angle.
+        const offAxis = Math.abs(s.spinA - Math.round(s.spinA / Math.PI) * Math.PI);
+        const flipTilt = Math.abs(s.flipA - Math.round(s.flipA / TURN) * TURN);
+        const misaligned = (!incoming && offAxis > P.spinSafe) || flipTilt > P.flipSafe;
+        if (misaligned && !opts.invincible && !opts.coast) return crash();
+        if (s.flipActive) ev.push({ type: 'toolow' });
+        if (s.airTime >= P.minAir) {
+          ev.push({ type: 'land', d: point.d, airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins: s.spins, flips: s.flips,
+            grabs: s.grabs, grabMask: s.grabMask, onRail: !!incoming, fromRail: s.fromRail });
+        }
       }
       resetTricks(s);
+      s.ground = point.height;
+      if (incoming) {
+        edge = null; piste = null;
+        s.rail = incoming; s.grindDistance = 0;
+        s.railOffset = point.x - railX(incoming, point.d);
+        s.grindName = incoming.kind === 'log' ? 'LOG RIDE' : boardslide ? 'BOARDSLIDE' : '50-50';
+        ev.push({ type: 'grind', rail: incoming, name: s.grindName });
+      }
+      if (opts.stopAtTouchdown) return ev;
     }
   }
-  s.ground = g1;
-  if (incoming && !wipeout) {
-    s.rail = incoming; s.grindDistance = 0;
-    s.railOffset = s.x - railX(incoming, s.d);
-    s.railLift = nextHeight - incoming.h;
-    s.ground = incoming.h + s.railLift;
-    s.grindName = incoming.kind === 'log' ? 'LOG RIDE' : boardslide || Math.abs(steerIn) > 0.4 ? 'BOARDSLIDE' : '50-50';
-    ev.push({ type: 'grind', rail: incoming, name: s.grindName });
+  while (!obstacle && !atFinish && !s.airborne && point.t < 1) {
+    if (s.rail) {
+      rideRail(false);
+    } else {
+      const departing = rideSnow();
+      if (!departing) break;
+      const lip = point.d >= departing.d + departing.len;
+      const armed = lip && s.lipRamp === departing;
+      const impulse = armed ? s.lipImpulse : lip ? P.coastPop : 0;
+      const flip = armed && (s.lipFlip || input.flip);
+      if (s.lipRamp === departing) cancelJump(s);
+      s.groundVy = 0;
+      launch(impulse, armed, lip, false, flip);
+    }
   }
+  if (obstacle) return crash();
 
-  // obstacles
-  if (s.invuln > 0) s.invuln = Math.max(0, s.invuln - dt);
   if (crashed) {
     s.crashT -= dt; s.spin += dt;
     if (s.crashT <= 0) { s.crashT = 0; s.invuln = P.invulnTime; s.speed = Math.max(s.speed, P.recoverSpeed); s.heading = 0; s.spin = 0; ev.push({ type: 'recover' }); }
-  } else if (wipeout || (!opts.invincible && !opts.coast && s.invuln <= 0)) {
-    const o = wipeout ? null : hitObstacle(course, d0, s.d, s.x, s.ground + s.air);
-    if (o || wipeout) {
-      s.crashT = P.crashTime; s.spin = 0; s.speed *= 0.55; s.tuck = s.brake = false; s.turboT = s.boostT = 0;
-      if (s.rail) s.lastRail = s.rail;
-      s.rail = null; s.grindName = '';
-      resetTricks(s);
-      ev.push(o ? { type: 'crash', obstacle: o } : { type: 'crash', obstacle: null, wipeout: true });
-      // Touching a tree at the instant of touchdown still forfeits the unbanked air score.
-      return ev.filter((event) => event.type !== 'land' && event.type !== 'grind');
-    }
   }
   return ev;
 }
@@ -260,11 +454,19 @@ export function stepSkier(s, input, course, dt, opts = {}) {
 export const SPIN_POINTS = 250;   // per full turn landed, and each extra turn is worth one more of these
 export const FLIP_POINTS = 400;   // per forward flip landed
 export const GRAB_POINTS = 200;   // per grab held and landed
-/** Points for a landing: time in the air, doubled off a ramp or mogul when the player popped it with Space, plus the spins and grabs. */
-export function airPoints(airTime, ramp, popped, spins = 0, grabs = 0, flips = 0) {
-  if (airTime < 0.45) return 0;
+/** A flat hop earns 4% of the points for the same move off a kicker or rail. */
+export const flightValue = (points, feature) => feature ? points : Math.round(points * 0.04);
+export const BIG_AIR_TIME = 1.5; // longer than a fully charged jump on level snow
+
+export function landingPoints({ airTime, ramp, popped, fromRail }) {
+  if (!popped || airTime < 0.45) return 0;
   const base = Math.round(airTime * 10) * 10;
-  return (ramp ? base * (popped ? 2 : 1) + 50 : base) + trickPoints(spins) + GRAB_POINTS * grabs + FLIP_POINTS * flips;
+  return flightValue(ramp ? base * 2 + 50 : base, ramp || fromRail || airTime >= BIG_AIR_TIME);
+}
+
+export function airPoints(airTime, ramp, popped, spins = 0, grabs = 0, flips = 0) {
+  if (airTime < 0.45 || (!popped && !spins && !grabs && !flips)) return 0;
+  return landingPoints({ airTime, ramp, popped }) + flightValue(trickPoints(spins) + GRAB_POINTS * grabs + FLIP_POINTS * flips, ramp || airTime >= BIG_AIR_TIME);
 }
 /** What the callout card says for a grab. */
 export function grabName(kind) { return kind === 'tail' ? 'TAIL GRAB!' : 'MUTE GRAB!'; }

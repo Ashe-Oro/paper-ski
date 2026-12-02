@@ -12,8 +12,11 @@ export const LIGHTS = ['morning', 'golden', 'snowfall'];
 /** The run for an id (1..3); anything else is run 1. */
 export function runById(id) { return RUNS.find((r) => r.id === Number(id)) || RUNS[0]; }
 
-/** Course-length-specific records. Previous short-course scores and times remain in storage. */
-export const bestKey = (seed) => `paper-ski-best-v1.5-${seed}`;
+/** Low quality uses one pixel per CSS pixel and a smaller shadow map. */
+export const lowQuality = (params) => params.get('q') === 'low' || params.get('low') === '1';
+
+/** Keep scores from different scoring rules in separate record books. */
+export const bestKey = (seed) => `paper-ski-best-v1.6-${seed}`;
 
 /**
  * What the page should load: ?run=2 picks a run; ?seed= and ?light= override its course and its light (review shots).

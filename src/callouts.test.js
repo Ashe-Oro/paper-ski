@@ -19,6 +19,11 @@ describe('callout cards are readable', () => {
 
 describe('what each event says', () => {
   const gate = { color: 'blue' };
+  it('shows banked totals separately from a crash cause and a blocked flip', () => {
+    expect(calloutFor({ type: 'bank', points: 2400 }).chips[0].text).toBe('BANKED +2,400');
+    expect(calloutFor({ type: 'toolow' }).hero.text).toBe('TOO LOW');
+    expect(calloutFor({ type: 'crash', cause: 'TREE HIT', bailed: 100 }).hero).toMatchObject({text: 'TREE HIT', sub: 'COMBO LOST'});
+  });
   it('a clean gate goes to the strip, not the middle of the screen', () => {
     const c = calloutFor({ type: 'gate', passed: true, points: 120, gate });
     expect(c.hero).toBeNull(); expect(c.chips).toEqual([{ kind: 'blue', text: '+120 GATE' }]);
@@ -29,19 +34,19 @@ describe('what each event says', () => {
     expect(calloutFor({ type: 'turbo' }).hero).toMatchObject({ kind: 'turbo', text: 'TURBO!' });
     expect(calloutFor({ type: 'spin', n: 2 }).hero).toMatchObject({ kind: 'spin', text: '720!' });
     expect(calloutFor({ type: 'land', big: true, points: 1260, spins: 2, mult: 2 }).hero).toMatchObject({ kind: 'air', text: 'BIG AIR!', sub: '+1,260 · 720' });
-    expect(calloutFor({ type: 'crash', wipeout: true, bailed: 300 })).toMatchObject({ hero: { kind: 'crash', text: 'WIPEOUT!' }, chips: [{ kind: 'bad', text: '-300 BAILED' }] });
-    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate }).hero).toMatchObject({ kind: 'miss', sub: '+2s' });
+    expect(calloutFor({ type: 'crash', wipeout: true, bailed: 300 })).toMatchObject({ hero: { kind: 'crash', text: 'BAD LANDING' }, chips: [{ kind: 'bad', text: '-300 BAILED' }] });
+    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate }).hero).toMatchObject({ kind: 'miss', sub: '+2.0s' });
   });
-  it('a missed gate that takes a multiplier with it is the red COMBO BROKEN card; with nothing to lose it is the small MISSED!', () => {
-    const broken = calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 3, streak: 5 });
-    expect(broken.hero).toEqual({ kind: 'broken', text: 'COMBO BROKEN', sub: 'MISSED GATE · +2s' });
-    expect(broken.chips).toEqual([{ kind: 'bad', text: 'x3 COMBO LOST' }, { kind: 'bad', text: 'GATE x5 STREAK OVER' }]);
-    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 0 })).toEqual({ hero: { kind: 'miss', text: 'MISSED!', sub: '+2s' }, chips: [] });
+  it('a missed gate that takes a multiplier with it is a loss with the time penalty on a single card', () => {
+    const broken = calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 3, bailed: 300, streak: 5 });
+    expect(broken.hero).toEqual({ kind: 'broken', text: 'MISSED GATE', sub: '+2.0s · COMBO LOST' });
+    expect(broken.chips).toEqual([{ kind: 'bad', text: '300 LOST' }, { kind: 'bad', text: 'GATE x5 STREAK OVER' }]);
+    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 0 })).toEqual({ hero: { kind: 'miss', text: 'MISSED GATE', sub: '+2.0s' }, chips: [] });
     expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 1 }).hero.kind).toBe('miss');
     // it is a red card with pale lettering, and it outranks the points cards (only a crash and nothing else jumps it)
     expect(HERO.broken.pri).toBeGreaterThan(HERO.turbo.pri); expect(HERO.broken.pri).toBeLessThan(HERO.crash.pri);
     const q = createHeroQueue(); q.push({ kind: 'smash', text: 'GATE SMASH!' }, 0); q.push({ kind: 'combo', text: 'COMBO x3' }, 0.02); q.push(broken.hero, 0.04);
-    expect(q.tick(0.45).text).toBe('COMBO BROKEN');
+    expect(q.tick(0.45).text).toBe('MISSED GATE');
   });
   it('the gate streak rides on the gate chips and on the combo tag', () => {
     expect(calloutFor({ type: 'gate', passed: true, points: 100, streak: 1, gate }).chips).toEqual([{ kind: 'blue', text: '+100 GATE' }]);
@@ -60,7 +65,7 @@ describe('what each event says', () => {
     for (const name of ['50-50', 'BOARDSLIDE', 'LOG RIDE']) {
       expect(calloutFor({ type: 'grind', name, points: 200 })).toEqual({ hero: { kind: 'grind', text: name, sub: 'GRIND · +200' }, chips: [] });
     }
-    expect(calloutFor({ type: 'railpop', points: 450, boosted: true })).toEqual({ hero: null, chips: [{ kind: 'boost', text: '+450 RAIL POP · BOOST' }] });
+    expect(calloutFor({ type: 'railpop', points: 450, timed: true })).toEqual({ hero: null, chips: [{ kind: 'boost', text: '+450 TIMED POP' }] });
   });
   it('calls completed front flips and signals earned boosts on landings and close calls', () => {
     expect(calloutFor({ type: 'flip', n: 1 }).hero.text).toBe('FRONT FLIP!');

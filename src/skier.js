@@ -318,14 +318,14 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   function update(dt, time, s, y, phase, groundAt, rnd = Math.random, cam = null) {
     const k = (rate) => 1 - Math.exp(-dt * rate);
     const crashed = s.crashT > 0, idle = phase === 'title' || phase === 'countdown';
-    pose.tuck += ((s.tuck && !s.airborne ? 1 : 0) - pose.tuck) * k(9);
+    pose.tuck += ((s.airborne ? 0 : Math.max(Number(s.tuck), s.jumpCharge || 0)) - pose.tuck) * k(9);
     pose.brake += ((s.brake && !s.airborne ? 1 : 0) - pose.brake) * k(9);
     pose.air += ((s.airborne || crashed ? 1 : 0) - pose.air) * k(10);
     pose.crash += ((crashed ? 1 : 0) - pose.crash) * k(12);
     const carve = Math.min(1, Math.abs(s.heading) / 0.5) * Math.min(1, s.speed / 9) * (s.airborne ? 0 : 1);
     pose.carve += (carve - pose.carve) * k(8);
     // trick air (off a ramp or a popped mogul): knees up, skis crossed; the spin is the player's (hold Left / Right)
-    pose.trick += ((s.airborne && s.offRamp && !crashed && s.airTime > 0.06 ? 1 : 0) - pose.trick) * k(s.airborne ? 9 : 16);
+    pose.trick += ((s.airborne && !crashed && (Math.abs(s.spinA) > 0.1 || s.flipActive || s.grab) ? 1 : 0) - pose.trick) * k(s.airborne ? 9 : 16);
     // grabs: Up = mute (knees up, tips up, the front hand on a ski), Down = tail (arched back, tails up, the back hand on a tail)
     pose.mute += ((s.airborne && !crashed && s.grab === 'mute' ? 1 : 0) - pose.mute) * k(13);
     pose.tail += ((s.airborne && !crashed && s.grab === 'tail' ? 1 : 0) - pose.tail) * k(13);
@@ -417,9 +417,9 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       grindBits -= count;
       for (let i = 0; i < Math.min(count, 24); i++) {
         const side = rnd() < 0.5 ? -1 : 1;
-        P.a.set(s.x + side * 0.16, y + 0.06, -s.d + 0.3 + rnd() * s.speed * dt);
-        P.b.set(side * (1.4 + rnd() * 2), 0, -s.speed * 0.62);
-        emit(P.a, { count: 1, colors: s.rail.kind === 'log' || s.rail.kind === 'fence' ? woodChips : sparks, speed: [0.8, 2.4], up: [0.8, 3.2], vel: P.b, size: [1.1, 1.7], long: [1.8, 3.4], rnd });
+        P.a.set(s.x + side * 0.25, y - 0.08, -s.d + 0.8 + rnd() * s.speed * dt);
+        P.b.set(side * (1.4 + rnd() * 2), 0, -s.speed * 0.35);
+        emit(P.a, { count: 1, colors: s.rail.kind === 'log' || s.rail.kind === 'fence' ? woodChips : sparks, speed: [0.6, 1.8], up: [0.1, 1.3], vel: P.b, size: [1.1, 1.7], long: [1.8, 3.4], rnd });
       }
     } else grindBits = 0;
     if (grounded && want > 0.25) {

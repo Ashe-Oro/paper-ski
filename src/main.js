@@ -6,7 +6,8 @@ import { PaperSound } from './papercraft/lib/paper-sound.js';
 import { generateCourse, setCourseShape, baseY, centreX, rng } from './game/course.js';
 import { createGame } from './game/game.js';
 import { createChaseCam, stepChaseCam, nudgeChaseCam, landChaseCam, CAM } from './game/chasecam.js';
-import { RUNS, pickRun, nextRun, bestKey, parseBest } from './game/runs.js';
+import { RUNS, pickRun, nextRun, bestKey, parseBest, lowQuality } from './game/runs.js';
+import { captureGameKey, createJumpInput, createRunControls, createSkiInput } from './game/run-controls.js';
 import { themeFor } from './themes.js';
 import { buildSnowfall } from './snowfall.js';
 import { buildWorld, COL } from './world.js';
@@ -36,7 +37,7 @@ const LENS = Object.freeze({ maxBlur: 0, vignette: 0, blurPasses: 0 });   // the
 
 // ---- renderer, scene, light ----------------------------------------------------------------------------------------
 const canvas = document.getElementById('game');
-let LOW = params.get('q') === 'low';   // ?q=low: no MSAA, a smaller shadow map, 1x pixels (slow or software GPUs)
+let LOW = lowQuality(params);   // ?q=low: no MSAA, a smaller shadow map, 1x pixels (slow or software GPUs)
 const lowContext = { antialias: false };
 const preferredContext = LOW ? lowContext : { antialias: true, powerPreference: 'high-performance' };
 let gl = canvas.getContext('webgl2', preferredContext);
@@ -74,22 +75,29 @@ const world = buildWorld({ renderer, scene, course, test: TEST, theme, art, onFl
 const skier = buildSkier({ scene, paper: world.paper, bib: RUN.id });
 const snowfall = theme.flakes ? buildSnowfall({ scene, count: theme.flakes, rnd: rng(seed * 31 + 7) }) : null;
 
-function saveBest(b) { store(BEST_KEY, JSON.stringify(b)); }
-const game = createGame(course, { best: parseBest(stored(BEST_KEY)) });
+const game = createGame(course, { best: parseBest(stored(BEST_KEY)), testMode: TEST });
 const cam = createChaseCam();
 const mobileOn = isMobile(params);
 if (mobileOn) document.body.classList.add('touch');
 let sheetUrl = ''; try { sheetUrl = world.paper.sheet.toDataURL('image/png'); } catch { /* plain cards */ }
-const hud = createHUD({ sheetUrl, poster: artOn('poster') ? POSTER : '', mobile: mobileOn, onPickRun: (id) => pickCard(id), onBack: () => toTitle(), onStamp: (grade) => { arcade.thump(grade === 'S' ? 1.4 : 1.1); if (grade === 'S' || grade === 'A') arcade.sting(grade === 'S' ? 4 : 3); flap({ size: 0.6, up: false }); shake = Math.max(shake, 0.1); } });
+const hud = createHUD({ sheetUrl, poster: artOn('poster') ? POSTER : '', mobile: mobileOn, onPickRun: (id) => pickCard(id), onBack: () => navigate('Escape'), onReplay: () => navigate('Replay'), onResume: () => resume(), onTurbo: () => queueTurbo(), onStamp: (grade) => { arcade.thump(grade === 'S' ? 1.4 : 1.1); if (grade === 'S' || grade === 'A') arcade.sting(grade === 'S' ? 4 : 3); flap({ size: 0.6, up: false }); shake = Math.max(shake, 0.1); } });
 
 // ---- input ---------------------------------------------------------------------------------------------------------
-const keys = new Set(), held = new Set();
-let jumpQueued = false, flipQueued = false;
-const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'Enter']);
+const held = new Set(), skiInput = createSkiInput(held);
+const controls = createRunControls(), jumpInput = createJumpInput();
+let paused = false, flipQueued = false, turboQueued = false;
+function clearJump() {
+  jumpInput.cancel(game.skier); mobile?.clear('jump');
+}
+function clearInput() {
+  skiInput.clear(); controls.cancel(); mobile?.clear();
+  jumpInput.cancel(game.skier); flipQueued = turboQueued = false;
+}
+function queueTurbo() { if (!paused && game.phase === 'run') turboQueued = true; }
 let simTime = 0, lastGateT = -9;
 function startRun() {
   lastGateT = -9;
-  jumpQueued = flipQueued = false;
+  clearInput();
   game.start(); skier.reset(); world.resetPops(0, simTime, false); Object.assign(cam, createChaseCam()); slowT = 0;
   onEvent({ type: 'count', n: 3 });
 }
@@ -99,46 +107,70 @@ let picked = RUN.id;
 const showRuns = () => hud.runs(RUNS.map((r) => ({ id: r.id, name: r.name, blurb: r.blurb, light: r.light, best: r.id === RUN.id && game.best ? game.best : parseBest(stored(bestKey(r.seed))) })), picked);
 function pickCard(id) { if (game.phase !== 'title' || !RUNS.some((r) => r.id === id)) return; if (id !== picked) { picked = id; showRuns(); flap({ size: 0.4, up: true }); arcade.clack(0.5); } }
 function loadRun(id) {
-  store('paper-ski-run', String(id));
+  if (!TEST) store('paper-ski-run', String(id));
   const q = new URLSearchParams(location.search); q.set('run', String(id)); q.set('go', '1'); q.delete('seed'); q.delete('light');
   document.body.insertAdjacentHTML('beforeend', '<div id="loading">FOLDING THE MOUNTAIN…</div>');
   location.search = q.toString();
 }
 function toTitle() {
   if (game.phase === 'title') return;
-  game.toTitle(); skier.reset(); world.resetPops(0, simTime, false); Object.assign(cam, createChaseCam()); slowT = 0; picked = RUN.id; showRuns();
+  clearInput(); game.toTitle(); skier.reset(); world.resetPops(0, simTime, false); Object.assign(cam, createChaseCam()); slowT = 0; picked = RUN.id; showRuns();
 }
-function primary() {   // Enter / Space / tap
-  if (game.phase === 'title' && picked !== RUN.id) { loadRun(picked); return true; }
-  if (game.phase === 'title' || game.phase === 'finished') { store('paper-ski-run', String(RUN.id)); startRun(); return true; }
-  return false;
+function applyNavigation(action) {
+  if (action === 'menu') toTitle();
+  else if (action === 'restart') startRun();
+  else if (action === 'start') {
+    if (game.phase === 'title' && picked !== RUN.id) loadRun(picked);
+    else { if (!TEST) store('paper-ski-run', String(RUN.id)); startRun(); }
+  }
+}
+function navigate(key) {
+  applyNavigation(controls.press(key, game.phase, performance.now()));
+}
+function pause() {
+  clearInput();
+  if (!['countdown', 'run', 'crashed'].includes(game.phase)) return;
+  paused = true; acc = 0; raceAcc = 0; hud.paused(true);
+  arcade.update({ active: false });
+}
+function resume() {
+  if (!paused || document.hidden) return;
+  clearInput(); paused = false; last = performance.now(); hud.paused(false);
 }
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   try { sfx.unlock(); } catch { /* audio is optional */ }
-  if (GAME_KEYS.has(e.code)) e.preventDefault();
-  if (e.repeat) return;
-  keys.add(e.code);
-  if (e.code === 'Enter') primary();
-  else if (e.code === 'Space') { if (!primary() && (game.phase === 'run')) jumpQueued = true; }
+  if (!captureGameKey(e, game.phase)) return;
+  if (paused) { if (e.code === 'Enter') resume(); return; }
+  if (game.phase === 'finished') { navigate(e.code); return; }
+  if (game.phase === 'title' && ['Enter', 'Space', 'KeyR'].includes(e.code)) { navigate(e.code); return; }
+  skiInput.press(e.code, game.phase === 'run' && game.skier.airborne);
+  if (e.code === 'Space' && game.phase === 'run') jumpInput.press('keyboard');
   else if (e.code === 'KeyQ' && game.phase === 'run') flipQueued = true;
-  else if (e.code === 'KeyR') startRun();
-  else if (e.code === 'Escape' || e.code === 'Backspace') toTitle();
+  else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') queueTurbo();
+  else if (['KeyR', 'Escape', 'Backspace'].includes(e.code)) navigate(e.code);
   else if (game.phase === 'title' && (e.code === 'ArrowLeft' || e.code === 'KeyA')) pickCard(nextRun(picked, -1));
   else if (game.phase === 'title' && (e.code === 'ArrowRight' || e.code === 'KeyD')) pickCard(nextRun(picked, 1));
   else if (game.phase === 'title' && /^(Digit|Numpad)[1-3]$/.test(e.code)) pickCard(Number(e.code.slice(-1)));
   else if (e.code === 'KeyM') { muted = !muted; sfx.setMuted(muted); arcade.setMuted(muted); hud.muted(muted); }
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); held.clear(); jumpQueued = flipQueued = false; });
-if (mobileOn) createMobile({ held, onFlip: () => { if (game.phase === 'run') flipQueued = true; }, onJump: () => { try { sfx.unlock(); } catch { /* optional */ } if (game.phase === 'run') jumpQueued = true; }, onTap: () => { try { sfx.unlock(); } catch { /* optional */ } primary(); } });
-else addEventListener('pointerdown', () => { try { sfx.unlock(); } catch { /* optional */ } if (game.phase === 'title') primary(); });
-const readInput = () => ({
-  steer: ((keys.has('ArrowRight') || keys.has('KeyD') || held.has('right')) ? 1 : 0) - ((keys.has('ArrowLeft') || keys.has('KeyA') || held.has('left')) ? 1 : 0),
-  tuck: keys.has('ArrowUp') || keys.has('KeyW') || held.has('tuck'),
-  brake: keys.has('ArrowDown') || keys.has('KeyS') || held.has('brake'),
-  grab: keys.has('KeyE') || (game.skier.airborne && (held.has('brake') ? 'tail' : held.has('tuck'))),
-  turbo: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+addEventListener('keyup', (e) => {
+  if (e.code === 'Space') jumpInput.release('keyboard');
+  skiInput.release(e.code);
+  applyNavigation(controls.release(e.code, game.phase, performance.now()));
+});
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+const mobile = mobileOn ? createMobile({
+  held, airborne: () => game.skier.airborne,
+  onFlip: () => { if (!paused && game.phase === 'run') flipQueued = true; },
+  onJump: () => { if (!paused && game.phase === 'run') jumpInput.press('touch'); },
+  onRelease: () => jumpInput.release('touch'),
+  onCancel: () => jumpInput.cancel(game.skier, 'touch'),
+}) : null;
+addEventListener('pointerdown', (e) => {
+  try { sfx.unlock(); } catch { /* audio is optional */ }
+  if (game.phase === 'title' && !e.target.closest('button')) navigate('Tap');
 });
 
 // ---- events from the run ------------------------------------------------------------------------------------------
@@ -154,7 +186,7 @@ let shake = 0, asideK = 1;
 // never as a scratch on the screen); only a tuck or the turbo saturates them: cream with a dark ink edge in a tuck,
 // orange and yellow, longer and fatter in turbo. One instanced mesh on the camera; no blur of any kind.
 scene.add(camera);
-const RUSH = { n: 38, from: 15.5, full: 24, fast: 18.5, clear: 0.56, vy: 0.08, foot: 0.52 };   // m/s: first strips, all of them, the 80 km/h mark; the clear ellipse (share of the half frame); the vanishing point (half-heights above centre)
+const RUSH = { n: 38, from: 15.5, full: 24, fast: 18.5, clear: 0.74, vy: 0.08, foot: 0.52 };   // m/s: first strips, all of them, the 80 km/h mark; the clear ellipse (share of the half frame); the vanishing point (half-heights above centre)
 const rush = [];
 let rushEdge = null;
 const rushMesh = (() => {
@@ -199,7 +231,10 @@ function updateRush(dt, s) {
     r.u = (r.u + r.rate * flow) % 1;   // wraps cleanly however long the frame was
     if (r.k >= k) continue;
     // from the rim of the clear ellipse out past the edge of the frame, faster and longer the further out it is
-    const r0 = 1 / Math.hypot(r.cos / ex, r.sin / ey), r1 = Math.min(asp / Math.max(1e-3, Math.abs(r.cos)), (1 + RUSH.vy) / Math.max(1e-3, Math.abs(r.sin))) * 1.02;
+    const r1 = Math.min(asp / Math.max(1e-3, Math.abs(r.cos)), (1 - Math.sign(r.sin) * RUSH.vy) / Math.max(1e-3, Math.abs(r.sin))) * 1.02;
+    // Leave only short tips in the upper corners and beside the horizon.
+    const rim = r.sin > 0.2 || Math.abs(r.sin) < 0.28 ? 0.88 : 0.70;
+    const r0 = Math.max(1 / Math.hypot(r.cos / ex, r.sin / ey), r1 * rim);
     const grow = Math.pow(r1 / r0, r.u), rad = r0 * grow;
     const L = r.len * (0.75 + 0.8 * grow) * (turbo ? 1.35 : sat ? 1.1 : 0.58) * (1 + 0.4 * fast), Wd = r.w * (0.7 + 0.5 * grow) * (turbo ? 1.3 : sat ? 1.05 : 0.8);
     rushM.compose(rushP.set(r.cos * rad, RUSH.vy + r.sin * rad, 0), rushQ.setFromAxisAngle(ZAXIS, r.ang), rushS.set(L, Wd, 1));
@@ -215,10 +250,12 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const soundScale = (name, args, e) => (name === 'thump' ? [Math.min(1.4, 0.5 + e.airTime * 0.45)] : name === 'swish' ? [e.n] : name === 'scrape' ? [Math.min(1.2, game.skier.speed / 18)] : null);
 function onEvent(e) {
   const s = game.skier;
+  skiInput.onEvent(e);
   if (!(e.type === 'land' && e.airTime <= 0.5) && !(e.type === 'jump' && e.late)) arcade.event(e, soundScale);
   // Events arrive during physics, before the rendered skier has moved to this position.
   effectOrigin.set(s.x, world.groundY(s.x, s.d) + s.ground + s.air, -s.d);
   // the shout: one hero card in the middle (they queue), points and the combo in the strip under the score
+  if ((e.type === 'gate' || e.type === 'crash') && e.bailed > 0) hud.comboLost();
   const call = calloutFor(e);
   if (call.hero) hud.hero(call.hero);
   for (const c of call.chips) hud.chip(c);
@@ -252,8 +289,9 @@ function onEvent(e) {
     effectOrigin.x = s.x + e.side * 0.9; effectOrigin.y += 0.8; effectVelocity.set(-e.side * 2.5, 0, -s.speed * 0.75);
     skier.emit(effectOrigin, { count: e.thread ? 26 : 16, colors: e.obstacle.kind === 'tree' ? ['#2f6b45', '#9cbd3c', '#ffffff', COL.yellow] : ['#9aa0b4', '#ffffff', '#dfe4f6', COL.yellow], speed: [1, 4], up: [1.5, 4.5], vel: effectVelocity, size: [1.2, 2.3], rnd: fx });
   } else if (e.type === 'grind' || e.type === 'railpop') {
-    effectVelocity.set(0, 0, -s.speed * 0.65);
-    skier.emit(effectOrigin, { count: e.type === 'grind' ? 14 : 22, colors: ['#ffd23f', '#e56536', '#fff1b8', '#fffaf2'], speed: [2, 5], up: [0.8, 3.5], vel: effectVelocity, size: [1, 1.6], long: [1.6, 3.2], rnd: fx });
+    effectOrigin.z += 0.8; effectOrigin.y -= 0.08;
+    effectVelocity.set(0, 0, -s.speed * 0.38);
+    skier.emit(effectOrigin, { count: e.type === 'grind' ? 10 : 14, colors: ['#ffd23f', '#e56536', '#fff1b8', '#fffaf2'], speed: [1.5, 3.4], up: [0.1, 1.2], vel: effectVelocity, size: [1, 1.6], long: [1.6, 3.2], rnd: fx });
   } else if (e.type === 'grab') {
     flap({ size: 0.35, up: true });
     effectVelocity.set(0, -1.5, -s.speed * 0.9);   // the bits fly on with the skier and drop away under them (never back into the lens)
@@ -276,7 +314,7 @@ function onEvent(e) {
     skier.emit(effectOrigin, { count: clean ? 30 + 14 * Math.min(3, e.spins) : 8, colors: clean ? CONFETTI : ['#ffffff', '#e6e9f6'], speed: [1, 4 + e.spins], up: [2, 5.5 + e.spins], vel: effectVelocity, size: clean ? [1, 2.1] : [0.8, 1.6], rnd: fx });
     if (e.airTime > 0.5) {   // slam-down: a thump, a small shake, shockwave rings of paper shards sized by the air time, a snow burst
       const power = Math.min(2.5, 0.35 + e.airTime * 0.85);
-      lastLanding = { airTime: e.airTime, power, reach: skier.ringReach(power), d: s.d };
+      lastLanding = { airTime: e.airTime, power, reach: skier.ringReach(power), d: e.d };
       landChaseCam(cam, Math.min(1.5, 0.3 + e.airTime * 0.6));   // the lens drops with the slam and springs back
       shake = Math.max(shake, Math.min(0.36, 0.08 + e.airTime * 0.13));
       skier.shock(effectOrigin, power);
@@ -284,6 +322,7 @@ function onEvent(e) {
       skier.emit(effectOrigin, { count: Math.round(16 + 12 * power), colors: ['#ffffff', '#eef0fa', '#cfd5f4'], speed: [5, 7 + power * 1.5], up: [0.6, 1.8 + power * 0.5], vel: effectVelocity, size: [1.2, 2.4], rnd: fx });
     }
   } else if (e.type === 'crash') {
+    clearJump();
     flap({ size: 0.8, up: false }); shake = Math.max(shake, 0.4); slowT = 0.3;   // a beat of slow motion on the hit
     // The camera swings toward the middle of the piste while the foreground obstacles drop on their hinges.
     crashSide = s.x > centreX(s.d) ? -1 : 1;
@@ -293,8 +332,12 @@ function onEvent(e) {
     skier.emit(effectOrigin, { count: 40, colors: ['#ffffff', '#f3f1ea', '#dfe4f6', COL.red, '#2f6b45'], speed: [1, 5], up: [2, 6], vel: effectVelocity, size: [1, 2.2], rnd: fx });
     effectVelocity.set(0, 0, -s.speed * 0.9);
     skier.emit(effectOrigin, { count: 7, colors: [COL.red, COL.red, '#b98d54', COL.yellow], speed: [2, 6], up: [5, 9], vel: effectVelocity, size: [3.2, 5], rnd: fx });   // big shards: skis and poles go flying
+  } else if (e.type === 'recover') {
+    clearJump();
   } else if (e.type === 'finish') {
-    saveBest(game.best); showRuns(); hud.finish(e.result, game.best); flap({ size: 0.9, up: true });
+    controls.finish(performance.now()); clearInput();
+    if (!TEST && !e.result.debugRun) store(BEST_KEY, JSON.stringify(game.best));
+    showRuns(); hud.finish(e.result, game.best); flap({ size: 0.9, up: true });
     effectVelocity.set(0, 0, -s.speed * 0.5);
     skier.emit(effectOrigin, { count: 70, colors: CONFETTI, speed: [2, 6], up: [3, 8], vel: effectVelocity, size: [1, 2.2], rnd: fx });
   }
@@ -302,7 +345,7 @@ function onEvent(e) {
 
 // ---- the frame ---------------------------------------------------------------------------------------------------
 const STEP = 1 / 120;
-let last = performance.now(), acc = 0, frames = 0, fpsT = 0, fps = 0, shadowAt = new THREE.Vector3(1e9, 0, 0);
+let last = performance.now(), acc = 0, raceAcc = 0, frames = 0, fpsT = 0, fps = 0, shadowAt = new THREE.Vector3(1e9, 0, 0);
 const look = new THREE.Vector3(), shadowC = new THREE.Vector3();
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -383,20 +426,32 @@ function occluders(detail = false) {
 
 function frame(now) {
   requestAnimationFrame(frame);
-  const real = frozen ? 0 : Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now;
-  acc += real * (slowT > 0 ? 0.3 : 1); slowT = Math.max(0, slowT - real);
-  let input = readInput();
+  const elapsed = Math.max(0, (now - last) / 1000);
+  last = now;
+  if (!paused) applyNavigation(controls.poll(game.phase, now));
+  hud.guard(controls.guard, controls.progress(now));
+  hud.finishReady(game.phase === 'finished' && controls.finishReady(now));
+  const activeTime = frozen || paused ? 0 : elapsed;
+  const frameTime = Math.min(0.25, activeTime);
+  acc += frameTime * (slowT > 0 ? 0.3 : 1); slowT = Math.max(0, slowT - frameTime);
+  // The race clock counts active wall time even when a slow frame caps physics work.
+  // Spread it across the available ticks so splits and finishes use their share of the frame.
+  raceAcc += activeTime;
+  const clockScale = acc > 0 ? raceAcc / acc : 1;
   let n = 0;
   while (acc >= STEP && n < 40) {
-    if (stepHook) { stepHook(game.skier, game); input = readInput(); }   // a check script's bot presses its keys on the exact step
-    input.jump = jumpQueued; jumpQueued = false;
+    if (stepHook) stepHook(game.skier, game);   // a check script's bot presses its keys on the exact step
+    const input = skiInput.read(game.skier.airborne);
+    Object.assign(input, jumpInput.take());
     input.flip = flipQueued; flipQueued = false;
-    for (const e of game.step(STEP, input)) onEvent(e);
+    input.turbo = turboQueued; turboQueued = false;
+    for (const e of game.step(STEP, input, STEP * clockScale)) onEvent(e);
     stepCam(STEP);
     acc -= STEP; simTime += STEP; n++;
     if (freezeIf && freezeIf(game.skier, game)) { frozen = true; freezeIf = null; acc = 0; break; }   // review stills: stop on the exact step
   }
   if (n === 40) acc = 0;
+  raceAcc = acc * clockScale;
   const dt = n * STEP;
   const s = game.skier;
   const footY = placeCamera(dt);
@@ -406,12 +461,12 @@ function frame(now) {
   updateRush(dt, s);
   if (snowfall) snowfall.update(dt, simTime, camera.position);
   hud.gateArrow(game.phase === 'run' ? gateArrow() : 0, nextGateColor);
-  arcade.update({ edge: Math.max(skier.pose.carve, skier.pose.brake * 0.6), speed: s.speed, turbo: s.turboT > 0, grind: !!s.rail, airborne: s.airborne, active: game.phase === 'run' });
+  arcade.update({ edge: Math.max(skier.pose.carve, skier.pose.brake * 0.6), speed: s.speed, turbo: s.turboT > 0, grind: !!s.rail, airborne: s.airborne, active: !paused && game.phase === 'run' });
   shadowC.set(s.x, baseY(s.d + 20, s.x), -(s.d + 20));
   if (shadowC.distanceTo(shadowAt) > 1.5) { shadowAt.copy(shadowC); fitShadow(lights, shadowC); }
   hud.update(game, dt);
   renderer.render(scene, camera);
-  frames++; fpsT += real; if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; }
+  frames++; fpsT += elapsed; if (fpsT >= 1) { fps = frames / fpsT; frames = 0; fpsT = 0; }
   if (!hook.ready && !gl.isContextLost()) { hook.ready = true; document.getElementById('loading')?.remove(); }
 }
 
@@ -419,6 +474,7 @@ function frame(now) {
 const r3 = (v) => +v.toFixed(3);
 function reviewTeleport(d, x = null) {
   const back = d < game.skier.d;
+  clearJump();
   game.teleport(d, x);
   Object.assign(cam, createChaseCam(), { fov: cam.fov });
   skier.liftTracks(); hud.clearCallouts();
@@ -427,12 +483,12 @@ function reviewTeleport(d, x = null) {
 const camDir = new THREE.Vector3(), headV = new THREE.Vector3(), feetV = new THREE.Vector3(), gateP = new THREE.Vector3();
 const hook = window.__game = {
   ready: false,
-  version: '1.5.0',
+  version: '1.6.0',
   state() {
     const s = game.skier;
-    return { phase: game.phase, x: r3(s.x), z: r3(-s.d), speed: r3(s.speed), airborne: !!s.airborne, score: game.score, gatesPassed: game.gatesPassed, gatesMissed: game.gatesMissed,
+    return { phase: game.phase, paused, debugRun: game.debugRun, chainPoints: game.chainPoints, x: r3(s.x), z: r3(-s.d), speed: r3(s.speed), airborne: !!s.airborne, score: game.score, gatesPassed: game.gatesPassed, gatesMissed: game.gatesMissed,
       time: r3(game.time), distance: r3(s.d), courseLength: course.length, steer: r3(s.steer), tuck: s.tuck ? 1 : 0, brake: s.brake ? 1 : 0,
-      combo: game.combo, mult: game.mult, streak: game.streak, bestStreak: game.bestStreak, smashes: game.smashes, turbo: r3(game.turbo), turboActive: s.turboT > 0, turboFull: game.turbo >= 1 && s.turboT <= 0, turbos: game.turbos, autoTurbos: game.autoTurbos, nearMisses: game.nearMisses, threads: game.threads,
+      combo: game.combo, mult: game.mult, streak: game.streak, bestStreak: game.bestStreak, smashes: game.smashes, turbo: r3(game.turbo), turboActive: s.turboT > 0, turboFull: game.turbo >= 1 && s.turboT <= 0, turbos: game.turbos, nearMisses: game.nearMisses, threads: game.threads,
       grab: s.grab, airGrabs: s.grabs, grabs: game.grabs, flips: game.flips, flip: r3(s.flipA), grinds: game.grinds, grind: s.grindName, rail: s.rail?.id ?? null, boost: r3(s.boostT),
       sector: game.checkpointIndex + 1, splits: game.splits.map(split => ({ ...split })), run: RUN.id, seed, light: RUN.light,
       kmh: kmh(s.speed), grade: game.result ? game.result.grade : '', heading: r3(s.heading), air: r3(s.air), airTime: r3(s.airTime), spin: r3(s.spinA), spins: s.spins, bestSpin: game.bestSpin, crashes: game.crashes, countdown: r3(game.countdown), gates: course.gates.length, best: game.best };
@@ -446,10 +502,15 @@ const hook = window.__game = {
       rise: r3(cam.rise), dip: r3(cam.dip), airK: r3(cam.airK), pitch: r3(Math.asin(Math.max(-1, Math.min(1, camDir.set(0, 0, -1).transformDirection(camera.matrixWorld).y))) * 180 / Math.PI) };
   },
   perf: () => ({ fps: r3(fps), low: LOW, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pops: world.popCount(), rush: rushShown, rushHot, rushSat: r3(rushSat), rushInner: rushShown ? r3(rushInner) : null, rushClear: RUSH.clear }),
-  debug: {
+  debug: TEST ? {
     skipCountdown() { if (game.phase === 'title' || game.phase === 'finished') startRun(); game.skipCountdown(); },
     teleport: reviewTeleport,
     teleportTo: reviewTeleport,
+    teleportSector(n) {
+      const zone = course.zones[n - 1];
+      if (zone) reviewTeleport(zone.d);
+    },
+    teleportFinish() { reviewTeleport(course.length - 1, centreX(course.length)); },
     /** Where the skier is in the frame: x, y as fractions of the viewport (0, 0 = top left), from the hips. */
     screen() { const v = skier.worldPos.clone(); v.y += 0.9; v.project(camera); return { x: r3(v.x * 0.5 + 0.5), y: r3(0.5 - v.y * 0.5) }; },
     /** The skier in the frame, as fractions of its height (0 = top): the top of the helmet, the skis, and how tall the skier stands. */
@@ -462,7 +523,7 @@ const hook = window.__game = {
     /** A function (skier, game) called before every physics step (a bot that must press a key on an exact step); null removes it. */
     onStep(fn) { stepHook = typeof fn === 'function' ? fn : null; },
     /** Press Space for one step. */
-    jump() { if (game.phase === 'run') jumpQueued = true; },
+    jump() { if (!paused && game.phase === 'run') { jumpInput.press('debug'); jumpInput.release('debug'); } },
     /** Fire the turbo starburst by hand; hold (ms) keeps the shards in place first (stills, the centre-pixel check). */
     flash: (hold = 0) => hud.flash(hold),
     /** Every HUD piece on screen as a rectangle (the layout check). */
@@ -527,9 +588,12 @@ const hook = window.__game = {
     gateArrow: () => (game.phase === 'run' ? gateArrow() : 0),
     nearestRamp: () => game.nearestRamp(),
     setInvincible(on) { game.invincible = !!on; },
-    key(code, down = true) { if (down) keys.add(code); else keys.delete(code); },
+    key(code, down = true) {
+      if (down) skiInput.press(code, game.phase === 'run' && game.skier.airborne);
+      else skiInput.release(code);
+    },
     game, course, three: { renderer, scene, lights, camera },
-  },
+  } : undefined,
 };
 world.resetPops(0, 0, true);
 showRuns();

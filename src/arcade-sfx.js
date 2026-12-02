@@ -14,6 +14,8 @@ export const EVENT_SOUNDS = {
   'gate:broken': [['clack', 1.3], ['thud']],   // a miss that broke a combo: the clack of the gate, then the chain hits the floor
   nearmiss: [['zip', 1.2], ['sting', 2]],
   combo: [['sting', 4]],
+  bank: [['sting', 3]],
+  toolow: [['buzz']],
   turbo: [['roar']],
   turbofull: [['ready']],
   grab: [['snap'], ['sting', 3]],
@@ -33,7 +35,7 @@ export const EVENT_SOUNDS = {
 };
 /** The key into EVENT_SOUNDS for a game event. */
 export function soundKey(e) {
-  if (e.type === 'gate') return e.passed ? (e.smash ? 'gate:smash' : 'gate:pass') : e.broke > 1 ? 'gate:broken' : 'gate:miss';
+  if (e.type === 'gate') return e.passed ? (e.smash ? 'gate:smash' : 'gate:pass') : e.broke > 0 ? 'gate:broken' : 'gate:miss';
   if (e.type === 'jump') return e.ramp ? 'jump:ramp' : 'jump';
   if (e.type === 'land' && e.boosted) return 'land:boost';
   return e.type;

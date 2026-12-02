@@ -99,7 +99,7 @@ function edgeNoise(r, period = 64) {
 export function paperSheet({ size = 512, color = '#f3ead9', seed = 7, fibres = 1, mottle = 0.07, grain = 0.045, tooth = 0.07, inclusions = 1, direction = 0.35 } = {}) {
   const r = rng(seed);
   const c = makeCanvas(size, size);
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = color;
   g.fillRect(0, 0, size, size);
   // mottling (cloudy density of the pulp) and grain, as a multiply on the base
@@ -145,7 +145,7 @@ export function paperSheet({ size = 512, color = '#f3ead9', seed = 7, fibres = 1
 /** Tileable tangent-space normal map from a sheet's luminance (fibres stand up, mottling dents). strength ~1-4. */
 export function normalMap(sheet, strength = 2) {
   const w = sheet.width, h = sheet.height;
-  const src = sheet.getContext('2d').getImageData(0, 0, w, h).data;
+  const src = sheet.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
   const L = new Float32Array(w * h);
   for (let i = 0, p = 0; i < L.length; i++, p += 4) L[i] = (src[p] * 0.299 + src[p + 1] * 0.587 + src[p + 2] * 0.114) / 255;
   const c = makeCanvas(w, h);
@@ -387,7 +387,7 @@ let _tooth = null;
 /** A neutral (mean 50 % grey) tileable paper tooth: two-scale noise + short fibres, for soft-light / overlay passes. */
 export function neutralTooth(size = 256, seed = 17) {
   if (_tooth) return _tooth;
-  const r = rng(seed), c = makeCanvas(size, size), g = c.getContext('2d');
+  const r = rng(seed), c = makeCanvas(size, size), g = c.getContext('2d', { willReadFrequently: true });
   const a = tileNoise(size, Math.round(size / 5), r), b = tileNoise(size, Math.round(size / 18), r);
   const img = g.createImageData(size, size), d = img.data;
   for (let i = 0, p = 0; i < a.length; i++, p += 4) { const v = 128 + ((a[i] - 0.5) * 0.7 + (b[i] - 0.5) * 0.5 + (r() - 0.5) * 0.25) * 150; d[p] = d[p + 1] = d[p + 2] = v; d[p + 3] = 255; }
@@ -507,7 +507,7 @@ function softLight(cb, cs) {
 }
 function applyTooth(g, W, H, a) {
   const tc = neutralTooth(), S = tc.width;
-  if (!_toothA) { const d = tc.getContext('2d').getImageData(0, 0, S, S).data; _toothA = new Uint8Array(S * S); for (let i = 0; i < S * S; i++) _toothA[i] = d[i * 4]; }
+  if (!_toothA) { const d = tc.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, S, S).data; _toothA = new Uint8Array(S * S); for (let i = 0; i < S * S; i++) _toothA[i] = d[i * 4]; }
   const T = _toothA, L = softLightLUT(a), A = Math.round(a * 255), pow2 = (S & (S - 1)) === 0, mk = S - 1;
   const img = g.getImageData(0, 0, W, H), d = img.data;
   for (let y = 0, p = 0; y < H; y++) {
