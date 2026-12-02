@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createChaseCam, stepChaseCam, camReport, CAM } from './chasecam.js';
+import { createChaseCam, stepChaseCam, nudgeChaseCam, camReport, CAM } from './chasecam.js';
 
 const DT = 1 / 60;
 const run = (c, skier, seconds) => { let max = 0; for (let t = 0; t < seconds; t += DT) { stepChaseCam(c, skier, DT); max = Math.max(max, Math.abs(c.lateral)); } return max; };
@@ -27,21 +27,43 @@ describe('chase camera', () => {
     run(c, { speed: 16, heading: 0, air: 0 }, 1.5);
     expect(Math.abs(c.lateral)).toBeLessThan(0.15); expect(Math.abs(c.roll)).toBeLessThan(0.01);
   });
-  it('rises a little in the air and stays above the skier', () => {
+  it('rises with the skier in the air (most of the way) and stays above and behind them', () => {
     const c = createChaseCam(); run(c, { speed: 15, heading: 0, air: 0 }, 1);
     const h0 = c.rise; run(c, { speed: 15, heading: 0, air: 3 }, 0.8);
-    expect(c.rise).toBeGreaterThan(h0 + 0.5); expect(c.rise).toBeLessThan(3);
+    expect(c.rise).toBeGreaterThan(h0 + 1.8); expect(c.rise).toBeLessThan(3);
     expect(camReport(c).height).toBeGreaterThanOrEqual(0.8);
-    run(c, { speed: 15, heading: 0, air: 7 }, 0.8);
-    expect(camReport(c).height).toBeGreaterThanOrEqual(1.5);
+    expect(c.look).toBeGreaterThan(1.5); expect(c.look).toBeLessThan(3);   // the look target follows too: the skier stays mid-frame
+    run(c, { speed: 15, heading: 0, air: 9 }, 0.8);
+    const r = camReport(c);
+    expect(r.height).toBeGreaterThanOrEqual(1.5); expect(r.height).toBeLessThanOrEqual(12);
+    expect(r.behind).toBeGreaterThanOrEqual(3); expect(r.behind).toBeLessThanOrEqual(25);
   });
-  it('holds on a crash, then eases back', () => {
+  it('keeps the contract through a whole big jump (behind 3-25, height 0.8-12)', () => {
+    const c = createChaseCam(); run(c, { speed: 20, heading: 0, air: 0 }, 1);
+    let vy = 12.4, air = 3.3;
+    for (let t = 0; t < 3 && air > 0; t += DT) {
+      vy -= 13 * DT; air = Math.max(0, air + vy * DT); stepChaseCam(c, { speed: 22, heading: 0, air, ground: 0 }, DT);
+      const r = camReport(c);
+      expect(r.height).toBeGreaterThanOrEqual(0.8); expect(r.height).toBeLessThanOrEqual(12);
+      expect(r.behind).toBeGreaterThanOrEqual(3); expect(r.behind).toBeLessThanOrEqual(25);
+    }
+  });
+  it('an edge snap jolts the sway and it settles again', () => {
+    const c = createChaseCam(); run(c, { speed: 16, heading: 0, air: 0 }, 1);
+    nudgeChaseCam(c, 1);
+    const max = run(c, { speed: 16, heading: 0, air: 0 }, 0.4);
+    expect(max).toBeGreaterThan(0.12); expect(max).toBeLessThan(1);
+    run(c, { speed: 16, heading: 0, air: 0 }, 1.5);
+    expect(Math.abs(c.lateral)).toBeLessThan(0.05);
+  });
+  it('swings out to the open side and up on a crash, then eases back', () => {
     const c = createChaseCam(); run(c, { speed: 16, heading: 0.4, air: 0 }, 1);
-    run(c, { speed: 1, heading: 0.4, air: 0, crashed: true }, 1.2);
-    expect(c.crashK).toBeGreaterThan(0.9); expect(Math.abs(c.lateral)).toBeLessThan(0.3);
+    run(c, { speed: 1, heading: 0.4, air: 0, crashed: true, crashSide: -1 }, 1.2);
+    expect(c.crashK).toBeGreaterThan(0.9); expect(c.lateral).toBeLessThan(-1.5); expect(c.lateral).toBeGreaterThan(-4.2);
+    expect(c.rise).toBeGreaterThan(1.2);
     expect(c.behind).toBeGreaterThan(5); expect(c.behind).toBeLessThan(12);
     run(c, { speed: 12, heading: 0, air: 0 }, 3);
-    expect(c.crashK).toBeLessThan(0.05);
+    expect(c.crashK).toBeLessThan(0.05); expect(Math.abs(c.lateral)).toBeLessThan(0.1);
     expect(c.behind).toBeCloseTo(CAM.behind + 12 * CAM.behindSpeed, 1);
   });
 });

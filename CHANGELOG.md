@@ -2,6 +2,13 @@
 
 All notable changes to Paper Ski are recorded here.
 
+## [1.1.0] - 2026-12-02
+- The chase camera rises with jumps and swings clear of the skier during a tumble.
+- White cardstock snow shows broad lilac folds, continuous ski tracks and bigger paper spray on fast carves. Quick edge changes bite into the snow and briefly scrub speed.
+- Folded kraft ramps send you higher. Hold Left or Right in the air to cross your skis and spin for bonus points, then land in a burst of paper confetti.
+- Clean gate passes flash `GATE +100` and flex the flags. Brush a flag for a gate smash, and chain passes to build your combo and charge turbo.
+- Arcade audio adds a speed-sensitive carve hiss, gate clacks, turbo roar, landing thumps, callout stings and countdown beeps. Press M to mute.
+
 ## [1.0.0] - 2026-12-01
 First playable version.
 - A ~1.3 km seeded downhill course: 18 slalom gates (red / blue, +100 with a streak bonus, a miss adds 2 s), four jump

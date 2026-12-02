@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, centreX, EDGE, HALF_W } from './course.js';
-import { createSkier, stepSkier, airPoints, PHYS } from './physics.js';
+import { createSkier, stepSkier, airPoints, trickPoints, PHYS } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
@@ -99,11 +99,86 @@ describe('skier physics', () => {
   });
 });
 
+describe('big air and the spin trick', () => {
+  const p = course.ramps[0];
+  /** Ride the first ramp, pop it at the lip, steer with steerAt(s) while in the air. */
+  const fly = (steerAt = () => 0, opts = { invincible: true }, speed = 18) => {
+    const s = createSkier(p.d - 12, p.x); s.speed = speed; const ev = []; let popped = false, done = false;
+    for (let t = 0; t < 6 && !done; t += DT) {
+      const jump = !popped && s.d >= p.d + p.len - 1.2; if (jump) popped = true;
+      const out = stepSkier(s, { jump, steer: s.airborne ? steerAt(s) : 0 }, course, DT, opts); ev.push(...out);
+      done = out.some((e) => e.type === 'land' || e.type === 'crash');
+    }
+    return { s, ev, land: ev.find((e) => e.type === 'land'), crash: ev.find((e) => e.type === 'crash') };
+  };
+  it('a popped ramp jump hangs for 1.5-2.5 s and stays a sane height', () => {
+    for (const v of [12, 18, 25]) {
+      let peak = 0; const s = createSkier(p.d - 12, p.x); s.speed = v; let popped = false, land = null;
+      for (let t = 0; t < 6 && !land; t += DT) {
+        const jump = !popped && s.d >= p.d + p.len - 1.2; if (jump) popped = true;
+        land = stepSkier(s, { jump }, course, DT, { invincible: true }).find((e) => e.type === 'land') || null; peak = Math.max(peak, s.air);
+      }
+      expect(land.airTime).toBeGreaterThan(1.5); expect(land.airTime).toBeLessThan(2.5);
+      expect(peak).toBeGreaterThan(5); expect(peak).toBeLessThan(11);
+    }
+  });
+  it('holding Left or Right in the air spins; a spin scores more than a plain jump', () => {
+    const plain = fly(), right = fly(() => 1), left = fly(() => -1);
+    expect(plain.land.spins).toBe(0);
+    expect(right.land.spins).toBeGreaterThanOrEqual(1); expect(left.land.spins).toBe(right.land.spins);
+    expect(right.ev.filter((e) => e.type === 'spin').map((e) => e.n)).toEqual(Array.from({ length: right.land.spins }, (_, i) => i + 1));
+    const pts = (r) => airPoints(r.land.airTime, r.land.ramp, r.land.popped, r.land.spins);
+    expect(pts(right)).toBeGreaterThan(pts(plain) + 200); expect(pts(left)).toBe(pts(right));
+    expect(Math.abs(right.s.x - plain.s.x)).toBeLessThan(9);   // spinning barely steers
+  });
+  it('letting go finishes the turn: one tap of spin lands a clean 360', () => {
+    const r = fly((s) => (s.airTime < 0.45 ? 1 : 0), {});
+    expect(r.crash).toBeUndefined(); expect(r.land.spins).toBe(1);
+  });
+  it('holding all the way down still squares up for the landing (no unfair wipeout)', () => {
+    for (const v of [10, 14, 18, 22, 26]) { const r = fly(() => 1, {}, v); expect(r.crash).toBeUndefined(); expect(r.land.spins).toBeGreaterThanOrEqual(1); }
+  });
+  it('a flat hop never spins, so carving through a hop is safe', () => {
+    const s = createSkier(30); s.speed = 14;
+    const ev = run(s, { jump: true, steer: 1 }, 1.5, {});
+    expect(ev.some((e) => e.type === 'spin' || e.type === 'crash')).toBe(false);
+    expect(ev.find((e) => e.type === 'land').spins).toBe(0);
+  });
+  it('Space just after rolling off the lip still pops the jump', () => {
+    const s = createSkier(p.d - 12, p.x); s.speed = 18; let late = false, land = null, lipAt = null;
+    for (let t = 0; t < 6 && !land; t += DT) {
+      const jump = !late && lipAt != null && s.airTime > 0.15; if (jump) late = true;
+      const out = stepSkier(s, { jump }, course, DT, { invincible: true });
+      if (out.some((e) => e.type === 'jump' && e.lip)) lipAt = s.d;
+      land = out.find((e) => e.type === 'land') || null;
+    }
+    expect(late).toBe(true); expect(land.popped).toBe(true); expect(land.airTime).toBeGreaterThan(1.5);
+  });
+  it('trick points grow with every extra turn', () => {
+    expect(trickPoints(0)).toBe(0); expect(trickPoints(1)).toBe(250); expect(trickPoints(2)).toBe(750); expect(trickPoints(3)).toBe(1500);
+  });
+});
+
+describe('edge grip', () => {
+  it('snapping from a hard carve one way to the other bites: an event and a short speed bleed', () => {
+    const a = createSkier(40), b = createSkier(40); a.speed = b.speed = 16;
+    run(a, { steer: 1 }, 0.9); run(b, { steer: 1 }, 0.9);
+    const ev = run(a, { steer: -1 }, 0.7); const evB = run(b, { steer: 0 }, 0.7);
+    const edge = ev.filter((e) => e.type === 'edge');
+    expect(edge.length).toBe(1); expect(edge[0].dir).toBe(-1);
+    expect(evB.some((e) => e.type === 'edge')).toBe(false);
+    // a slow, lazy change of direction does not bite
+    const c = createSkier(40); c.speed = 16; run(c, { steer: 1 }, 0.9); run(c, {}, 1.0);
+    expect(run(c, { steer: -1 }, 0.9).some((e) => e.type === 'edge')).toBe(false);
+  });
+});
+
 describe('air points', () => {
   it('needs real air, grows with time, ramps and pops pay more', () => {
     expect(airPoints(0.3, false, true)).toBe(0);
     expect(airPoints(0.7, false, true)).toBe(70);
     expect(airPoints(1.0, true, false)).toBe(150);
     expect(airPoints(1.0, true, true)).toBe(250);
+    expect(airPoints(1.0, true, true, 2)).toBe(250 + trickPoints(2));
   });
 });

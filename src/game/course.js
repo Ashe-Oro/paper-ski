@@ -56,7 +56,7 @@ export function generateCourse(seed = 1) {
     gates.push({ d, x: centreX(d) + off, half: GATE_HALF, color: i % 2 ? 'blue' : 'red', i });
     if (RAMP_AFTER.has(i) && d + 110 < length - 60) {
       const rd = d + 30;
-      ramps.push({ d: rd, x: centreX(rd + 6) + range(-2, 2), len: 11, w: 9, h: 2.2 });
+      ramps.push({ d: rd, x: centreX(rd + 6) + range(-2, 2), len: 10, w: 9.5, h: 3.3 });
       d += 104;
     } else {
       if (MOGULS_AFTER.has(i)) mogulFields.push([d + 9, d + 46]);
@@ -86,7 +86,7 @@ export function generateCourse(seed = 1) {
     return gates[gates.length - 1].x;
   };
   const inField = (dd) => mogulFields.some(([a, b]) => dd > a - 6 && dd < b + 6);
-  const nearRamp = (dd) => ramps.some((p) => dd > p.d - 26 && dd < p.d + p.len + 58);
+  const nearRamp = (dd) => ramps.some((p) => dd > p.d - 26 && dd < p.d + p.len + 76);
   const nearGate = (dd) => gates.some((g) => Math.abs(g.d - dd) < 9);
 
   // on-piste obstacles: small pines and rocks, never on the racing line, never where a jump lands
@@ -131,7 +131,11 @@ export function generateCourse(seed = 1) {
   });
   for (let ld = -40; ld < length + 150; ld += 105) decor.push({ kind: 'tower', d: ld, x: centreX(ld) + EDGE + 7 });
   decor.push({ kind: 'bunting', d: 10, x: centreX(10), w: HALF_W + 2 });
-  for (const p of ramps) decor.push({ kind: 'bunting', d: p.d + p.len + 3, x: p.x, w: HALF_W + 1 });
+  // ramps: bunting runs down both sides of the landing (never across the flight path), a crowd by the kicker
+  for (const p of ramps) for (const s of [-1, 1]) for (const [a, b] of [[8, 34], [34, 60]]) {
+    const d0 = p.d + p.len + a, d1 = p.d + p.len + b;
+    decor.push({ kind: 'bunting', side: s, d: d0, x: centreX(d0) + s * (EDGE + 4), d1, x1: centreX(d1) + s * (EDGE + 4), h: 5.2 });
+  }
   decor.push({ kind: 'bunting', d: length - 45, x: centreX(length - 45), w: HALF_W + 2 });
   decor.push({ kind: 'crowd', d: length - 14, x: centreX(length - 14) - (HALF_W + 3), side: -1 });
   decor.push({ kind: 'crowd', d: length - 10, x: centreX(length - 10) + (HALF_W + 3), side: 1 });
@@ -158,11 +162,20 @@ function bucket(items, pad) {
 }
 export const cellOf = (d) => Math.floor(d / CELL);
 
+/** A ramp is a folded wedge: a long gentle panel, then (after the fold at RAMP_FOLD of its length) a steep kicker up
+ *  to the lip. rampProfile(t) = share of the lip height at t = 0..1 along the ramp. */
+export const RAMP_FOLD = { t: 0.6, h: 0.44 };
+export function rampProfile(t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t < RAMP_FOLD.t ? (RAMP_FOLD.h * t) / RAMP_FOLD.t : RAMP_FOLD.h + ((1 - RAMP_FOLD.h) * (t - RAMP_FOLD.t)) / (1 - RAMP_FOLD.t);
+}
+
 /** Height of what is built on the slope at (d, x): ramps and moguls, 0 on plain snow. */
 export function featureHeight(course, d, x) {
   let h = 0;
   for (const p of course.ramps) {
-    if (d >= p.d && d <= p.d + p.len && Math.abs(x - p.x) <= p.w / 2) h = Math.max(h, p.h * (d - p.d) / p.len);
+    if (d >= p.d && d <= p.d + p.len && Math.abs(x - p.x) <= p.w / 2) h = Math.max(h, p.h * rampProfile((d - p.d) / p.len));
   }
   const cell = course.mogulCells.get(cellOf(d));
   if (cell) for (const m of cell) {

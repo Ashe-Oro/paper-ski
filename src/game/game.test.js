@@ -40,7 +40,7 @@ describe('gates and score', () => {
     const passes = ev.filter((e) => e.type === 'gate');
     expect(passes.map((e) => e.passed)).toEqual([true, true]);
     expect(passes[0].points).toBe(RULES.gatePoints); expect(passes[1].points).toBe(RULES.gatePoints + RULES.streakPoints);
-    expect(g.gatesPassed).toBe(2); expect(g.score).toBe(2 * RULES.gatePoints + RULES.streakPoints);
+    expect(g.gatesPassed).toBe(2); expect(g.score - g.style).toBe(2 * RULES.gatePoints + RULES.streakPoints);   // style points tick on top
     // miss the third on purpose: go round the wrong side
     const wrong = g2.x + (g2.x > g1.x ? -1 : 1) * (g2.half + 3);
     const t0 = g.time, c0 = g.clock;
@@ -75,6 +75,69 @@ describe('gates and score', () => {
   });
 });
 
+describe('air tricks in the run', () => {
+  const p = course.ramps[0];
+  const jumpRun = (steer) => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true; g.teleport(p.d - 14, p.x); g.skier.speed = 18;
+    const ev = []; let popped = false;
+    for (let t = 0; t < 6 && !ev.some((e) => e.type === 'land'); t += DT) {
+      const jump = !popped && g.skier.d >= p.d + p.len - 1.2; if (jump) popped = true;
+      ev.push(...g.step(DT, { jump, steer: g.skier.airborne ? steer : 0 }));
+    }
+    return { g, ev, land: ev.find((e) => e.type === 'land') };
+  };
+  it('a spin off a ramp scores more than a plain jump, charges more turbo and links the combo', () => {
+    const plain = jumpRun(0), spin = jumpRun(1);
+    expect(plain.land.spins).toBe(0); expect(spin.land.spins).toBeGreaterThanOrEqual(1);
+    expect(spin.land.points).toBeGreaterThan(plain.land.points + 200); expect(spin.g.score).toBeGreaterThan(plain.g.score);
+    expect(spin.land.trick).toBeGreaterThan(0); expect(plain.land.trick).toBe(0);
+    expect(spin.g.turbo).toBeGreaterThan(plain.g.turbo); expect(spin.g.combo).toBeGreaterThan(plain.g.combo);
+    expect(spin.g.bestSpin).toBe(spin.land.spins); expect(spin.land.big).toBe(true);
+    expect(spin.ev.some((e) => e.type === 'spin' && e.n === 1)).toBe(true);
+  });
+  it('air and spin points tick into the score live, before the landing', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true; g.teleport(p.d - 14, p.x); g.skier.speed = 18;
+    let popped = false, peakScore = 0, landed = false;
+    for (let t = 0; t < 6 && !landed; t += DT) {
+      const jump = !popped && g.skier.d >= p.d + p.len - 1.2; if (jump) popped = true;
+      const ev = g.step(DT, { jump, steer: g.skier.airborne ? 1 : 0 });
+      landed = ev.some((e) => e.type === 'land');
+      if (!landed && g.skier.airborne) peakScore = g.score;
+    }
+    expect(landed).toBe(true);
+    expect(peakScore).toBeGreaterThan(400);   // a 360 and a second of air were already on the board mid-flight
+  });
+  it('teleport can line the skier up on a gate (review shots), and the gate then counts', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const gate = course.gates[2]; g.teleport(gate.d - 25, gate.x);
+    expect(g.skier.x).toBe(gate.x);
+    const ev = stepFor(g, 3);
+    expect(ev.find((e) => e.type === 'gate')).toMatchObject({ passed: true }); expect(g.gatesPassed).toBe(1);
+  });
+});
+
+describe('live style points', () => {
+  it('speed and hard carves pay by the second and fill the turbo meter', () => {
+    const fast = createGame(course); fast.start(); fast.skipCountdown(); fast.invincible = true; fast.teleport(200);
+    const slow = createGame(course); slow.start(); slow.skipCountdown(); slow.invincible = true; slow.teleport(200);
+    for (let t = 0; t < 2; t += DT) { fast.skier.speed = 24; fast.step(DT, {}); slow.skier.speed = 12; slow.step(DT, {}); }
+    expect(fast.style).toBeGreaterThan(80); expect(slow.style).toBe(0); expect(fast.turbo).toBeGreaterThan(slow.turbo);
+  });
+  it('a wipeout takes back the air points that ticked in', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = false;
+    const q = course.ramps[0]; g.teleport(q.d - 14, q.x); g.skier.speed = 18;
+    let popped = false, crash = null, mid = 0;
+    for (let t = 0; t < 6 && !crash; t += DT) {
+      const jump = !popped && g.skier.d >= q.d + q.len - 1.2; if (jump) popped = true;
+      // spin, then let go half-way round the second turn and force a sideways landing
+      const ev = g.step(DT, { jump, steer: g.skier.airborne ? 1 : 0 });
+      if (g.skier.airborne) { mid = Math.max(mid, g.airBank); if (g.skier.vy < -2 && g.skier.air < 1.5) g.skier.spinA = Math.PI; }
+      crash = ev.find((e) => e.type === 'crash');
+    }
+    expect(mid).toBeGreaterThan(0); expect(crash.wipeout).toBe(true); expect(crash.bailed).toBe(mid); expect(g.score).toBe(0);
+  });
+});
+
 describe('helpers', () => {
   it('formats the clock', () => {
     expect(formatTime(0)).toBe('0:00.00'); expect(formatTime(83.456)).toBe('1:23.46'); expect(formatTime(9.5)).toBe('0:09.50');
@@ -96,7 +159,7 @@ describe('arcade layer: combo, near misses, turbo', () => {
     const nm = ev.find((e) => e.type === 'nearmiss');
     expect(nm.obstacle).toBe(o); expect(nm.points).toBe(RULES.nearMissPoints);
     expect(ev.some((e) => e.type === 'crash')).toBe(false);
-    expect(g.combo).toBe(1); expect(g.turbo).toBeCloseTo(RULES.turboNear, 6); expect(g.score).toBe(RULES.nearMissPoints);
+    expect(g.combo).toBe(1); expect(g.turbo).toBeCloseTo(RULES.turboNear, 6); expect(g.score - g.style).toBe(RULES.nearMissPoints);
     expect(ev.filter((e) => e.type === 'nearmiss').length).toBe(1);
   });
   it('chained gates raise the multiplier; a miss breaks the combo', () => {

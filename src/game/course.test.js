@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, HALF_W, EDGE, GATE_HALF, SLOPE } from './course.js';
+import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE } from './course.js';
 
 describe('course generation', () => {
   const c = generateCourse(1);
@@ -28,7 +28,7 @@ describe('course generation', () => {
       const onPiste = Math.abs(o.x - centreX(o.d)) < HALF_W;
       if (!onPiste) continue;
       expect(Math.abs(o.x - c.lineX(o.d))).toBeGreaterThan(o.r + 2);
-      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 50).toBe(true);
+      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 70).toBe(true);
       for (const g of c.gates) expect(Math.abs(o.d - g.d)).toBeGreaterThan(6);
     }
   });
@@ -54,7 +54,10 @@ describe('terrain', () => {
   });
   it('ramps rise to their lip and stop; plain snow is flat', () => {
     const p = c.ramps[0];
-    expect(featureHeight(c, p.d + p.len * 0.5, p.x)).toBeCloseTo(p.h / 2, 5);
+    expect(featureHeight(c, p.d + p.len * 0.5, p.x)).toBeCloseTo(p.h * rampProfile(0.5), 5);
+    // a folded wedge: a gentle panel, then a steeper kicker after the fold
+    expect(rampProfile(0)).toBe(0); expect(rampProfile(1)).toBe(1); expect(rampProfile(RAMP_FOLD.t)).toBeCloseTo(RAMP_FOLD.h, 9);
+    expect((1 - RAMP_FOLD.h) / (1 - RAMP_FOLD.t)).toBeGreaterThan(RAMP_FOLD.h / RAMP_FOLD.t * 1.5);
     expect(featureHeight(c, p.d + p.len - 0.01, p.x)).toBeCloseTo(p.h, 1);
     expect(featureHeight(c, p.d + p.len + 0.2, p.x)).toBe(0);
     expect(featureHeight(c, p.d + 3, p.x + p.w)).toBe(0);

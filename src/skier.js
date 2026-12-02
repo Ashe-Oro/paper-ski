@@ -1,6 +1,7 @@
 // Paper Ski: the hero. A folded cardstock skier (faceted body, helmet, scarf strip, paper skis and poles), a cut-paper
-// snow-spray fan that hinges up from the outside ski while carving, carved lines on the snow, and paper bits
-// (spray flecks, landing confetti).
+// snow-spray fan (three layers of shards, sized by edge angle x speed) that hinges up from the outside ski while carving,
+// two continuous cut-paper ribbons carved into the snow, a landing shockwave ring, the spin / crossed-ski air trick,
+// and paper bits (spray flecks, landing confetti).
 import * as THREE from 'three';
 import { paperMaterial } from './papercraft/lib/paperkit-3d.js';
 import { SLOPE } from './game/course.js';
@@ -52,21 +53,27 @@ export function buildSkier({ scene, paper }) {
     return { a, b, ph: i * 1.7 };
   });
 
-  // the spray fan: cut paper shards on hinges at the outside ski
+  // the spray fan: three layers of cut paper shards on hinges at the outside ski (big cream ones at the back, white
+  // in the middle, small white ones in front), lilac on their undersides. The whole fan grows with edge angle x speed.
   const fan = new THREE.Group(); root.add(fan);
-  const shardMat = new THREE.MeshBasicMaterial({ color: '#f6f7fc', side: THREE.DoubleSide });
+  const fanFront = [new THREE.MeshBasicMaterial({ color: '#f6efe0' }), new THREE.MeshBasicMaterial({ color: '#ffffff' }), new THREE.MeshBasicMaterial({ color: '#fbfbff' })];
+  const fanBack = new THREE.MeshBasicMaterial({ color: '#bfc6ee', side: THREE.BackSide });
   const shards = [];
-  for (let i = 0; i < 7; i++) {
-    const L = 0.95 + (i % 3) * 0.32 + (i === 3 ? 0.4 : 0), w = 0.22 + (i % 2) * 0.09;
-    const sh = new THREE.Shape([new THREE.Vector2(-w, 0), new THREE.Vector2(w, 0), new THREE.Vector2(w * 0.3, L * 0.7), new THREE.Vector2(0, L), new THREE.Vector2(-w * 0.45, L * 0.55)]);
-    const yawG = new THREE.Group(), pivot = new THREE.Group(), m = new THREE.Mesh(new THREE.ShapeGeometry(sh), shardMat);
-    m.castShadow = true; pivot.add(m); yawG.add(pivot); fan.add(yawG);
-    shards.push({ yawG, pivot, i, p: 0 });
-  }
+  const LAYERS = [{ n: 4, L: 1.75, w: 0.36, z: 0.34, lift: 1.0 }, { n: 5, L: 1.3, w: 0.29, z: 0.2, lift: 0.86 }, { n: 5, L: 0.85, w: 0.22, z: 0.06, lift: 0.7 }];
+  LAYERS.forEach((ly, li) => {
+    for (let i = 0; i < ly.n; i++) {
+      const u = ly.n > 1 ? i / (ly.n - 1) - 0.5 : 0, L = ly.L * (1 - Math.abs(u) * 0.5) * (0.92 + ((i * 7 + li * 3) % 5) * 0.045), w = ly.w * (0.9 + ((i * 3 + li) % 3) * 0.12);
+      const sh = new THREE.Shape([new THREE.Vector2(-w, 0), new THREE.Vector2(w, 0), new THREE.Vector2(w * 0.42, L * 0.62), new THREE.Vector2(w * 0.05, L), new THREE.Vector2(-w * 0.5, L * 0.5)]);
+      const geo = new THREE.ShapeGeometry(sh), yawG = new THREE.Group(), pivot = new THREE.Group();
+      const m = new THREE.Mesh(geo, fanFront[li]), m2 = new THREE.Mesh(geo, fanBack); m.castShadow = true;
+      pivot.add(m, m2); yawG.add(pivot); fan.add(yawG);
+      shards.push({ yawG, pivot, i: shards.length, u, ly, p: 0 });
+    }
+  });
   fan.visible = false;
 
   // paper bits: spray flecks and confetti
-  const N = 150;
+  const N = 280;
   const bitGeo = new THREE.BufferGeometry();
   bitGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.09, 0, 0.05, 0.1, 0, 0.04, 0, 0, -0.11], 3)); bitGeo.computeVertexNormals();
   const bitMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -103,24 +110,74 @@ export function buildSkier({ scene, paper }) {
     bits.instanceMatrix.needsUpdate = true;
   }
 
-  // carved lines on the snow: short lilac strokes left behind each ski
-  const TR = 420;
-  const trGeo = new THREE.PlaneGeometry(0.1, 0.78); trGeo.rotateX(-Math.PI / 2);
-  const trails = new THREE.InstancedMesh(trGeo, new THREE.MeshBasicMaterial({ color: '#c3c9ea' }), TR);
-  trails.frustumCulled = false; trails.count = 0; scene.add(trails);
-  trails.material.polygonOffset = true; trails.material.polygonOffsetFactor = -2; trails.material.polygonOffsetUnits = -2;
-  let trI = 0, lastTrD = -1e9;
-  const _o = new THREE.Object3D(); _o.rotation.order = 'XYZ';
-  function trail(x, y, d, heading, wide) {
-    for (const s of [-1, 1]) {
-      _o.position.set(x + s * 0.17 * SCALE * Math.cos(heading), y + 0.05, -d + s * 0.17 * SCALE * Math.sin(heading));
-      _o.rotation.set(-SLOPE_A, -heading, 0); _o.scale.set(wide, 1, 1); _o.updateMatrix();
-      trails.setMatrixAt(trI % TR, _o.matrix); trI++;
+  // carved lines on the snow: two continuous ribbons of pale lilac paper, one behind each ski, that curve with the
+  // carve and widen as the edges bite. Each is a strip of quads in a ring buffer, with a darker lip along one side.
+  function ribbon(color, segs = 400) {
+    const pos = new Float32Array(segs * 12), idx = [];
+    for (let i = 0; i < segs; i++) { const v = i * 4; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx); geo.setDrawRange(0, 0);
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }); mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
+    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; scene.add(mesh);
+    const prev = new Float32Array(6); let have = false, n = 0;
+    return {
+      /** Add the next cross-section (left and right edge points); a break starts a new strip. */
+      add(lx, ly, lz, rx, ry, rz) {
+        if (have) { const o = (n % segs) * 12; pos.set(prev, o); pos[o + 6] = lx; pos[o + 7] = ly; pos[o + 8] = lz; pos[o + 9] = rx; pos[o + 10] = ry; pos[o + 11] = rz; n++; geo.attributes.position.needsUpdate = true; geo.setDrawRange(0, Math.min(n, segs) * 6); }
+        prev[0] = lx; prev[1] = ly; prev[2] = lz; prev[3] = rx; prev[4] = ry; prev[5] = rz; have = true;
+      },
+      lift() { have = false; },
+      reset() { have = false; n = 0; geo.setDrawRange(0, 0); },
+    };
+  }
+  const tracks = [-1, 1].map(() => ({ main: ribbon('#ddd9ef'), lip: ribbon('#c2badc') }));
+  let lastTrD = -1e9, lastTrX = 0, trackDown = false;
+  function trail(x, d, heading, wide, groundAt, extra) {
+    const ch = Math.cos(heading), sh = Math.sin(heading);
+    tracks.forEach((t, i) => {
+      const sd = i ? 1 : -1, cx = x + sd * 0.19 * SCALE * ch, cd = d - sd * 0.19 * SCALE * sh, hw = 0.085 * wide;
+      const pt = (off) => { const px = cx + off * ch, pd = cd - off * sh; return [px, groundAt(px, pd) + extra + 0.045, -pd]; };
+      const a = pt(-hw), b = pt(hw), c = pt(hw + 0.05 + hw * 0.35);
+      t.main.add(a[0], a[1], a[2], b[0], b[1], b[2]); t.lip.add(b[0], b[1] + 0.004, b[2], c[0], c[1] + 0.004, c[2]);
+    });
+  }
+  const liftTracks = () => { for (const t of tracks) { t.main.lift(); t.lip.lift(); } trackDown = false; };
+
+  // the landing shockwave: a ring of paper shards hinged on the snow that flips up outward and slaps back down
+  const RING = 16, rings = [];
+  {
+    const sh = new THREE.Shape([new THREE.Vector2(-0.34, 0), new THREE.Vector2(0.34, 0), new THREE.Vector2(0.1, 1.15), new THREE.Vector2(-0.14, 0.7)]);
+    const geo = new THREE.ShapeGeometry(sh), front = new THREE.MeshBasicMaterial({ color: '#ffffff' }), back = new THREE.MeshBasicMaterial({ color: '#c3caf0', side: THREE.BackSide });
+    for (let k = 0; k < 2; k++) {
+      const g = new THREE.Group(); g.visible = false; g.rotation.x = -SLOPE_A; scene.add(g);
+      const parts = [];
+      for (let i = 0; i < RING; i++) {
+        const yawG = new THREE.Group(), pivot = new THREE.Group(); yawG.rotation.y = (i / RING) * Math.PI * 2 + (i % 2) * 0.12;
+        const m = new THREE.Mesh(geo, front), m2 = new THREE.Mesh(geo, back); m.castShadow = true; m.scale.setScalar(0.8 + (i % 3) * 0.22); m2.scale.copy(m.scale);
+        pivot.add(m, m2); yawG.add(pivot); g.add(yawG); parts.push({ yawG, pivot, i });
+      }
+      rings.push({ g, parts, t: 9, power: 1 });
     }
-    trails.count = Math.min(TR, trI); trails.instanceMatrix.needsUpdate = true;
+  }
+  let ringI = 0;
+  /** A landing: pos on the snow, power 0.5 (a hop) .. 1.6 (a huge slam). */
+  function shock(pos, power = 1) {
+    const r = rings[ringI++ % rings.length]; r.t = 0; r.power = power; r.g.position.copy(pos); r.g.position.y += 0.05; r.g.visible = true; r.g.scale.setScalar(0.75 + power * 0.5);
+  }
+  function updateRings(dt) {
+    for (const r of rings) {
+      if (!r.g.visible) continue;
+      r.t += dt;
+      const T = 0.62, u = r.t / T;
+      if (u >= 1) { r.g.visible = false; continue; }
+      const rad = 0.7 + (1 - Math.exp(-u * 3.2)) * (1.9 + r.power * 1.5), up = Math.sin(Math.PI * Math.min(1, u * 1.08)) ** 0.8 * (0.95 + 0.25 * r.power);
+      for (const p of r.parts) {
+        const stagger = Math.max(0, Math.min(1, up * (0.85 + (p.i % 4) * 0.07)));
+        p.pivot.position.set(0, 0, -rad * (0.9 + (p.i % 3) * 0.1)); p.pivot.rotation.x = -Math.PI / 2 + stagger * 1.15;   // lying flat, pointing out; lifts toward upright
+      }
+    }
   }
 
-  const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0 };
+  const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0, trick: 0, spin: 0, edge: 0, fan: 0 };
   const P = { hip: new THREE.Vector3(), neck: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), k: new THREE.Vector3(), hand: new THREE.Vector3(), tip: new THREE.Vector3() };
   const worldPos = new THREE.Vector3();
   let sprayT = 0;
@@ -135,19 +192,22 @@ export function buildSkier({ scene, paper }) {
     pose.crash += ((crashed ? 1 : 0) - pose.crash) * k(12);
     const carve = Math.min(1, Math.abs(s.heading) / 0.5) * Math.min(1, s.speed / 9) * (s.airborne ? 0 : 1);
     pose.carve += (carve - pose.carve) * k(8);
+    // trick air (off a ramp or a popped mogul): knees up, skis crossed; the spin is the player's (hold Left / Right)
+    pose.trick += ((s.airborne && s.offRamp && !crashed && s.airTime > 0.06 ? 1 : 0) - pose.trick) * k(s.airborne ? 9 : 16);
+    if (s.airborne && !crashed) pose.spin = s.spinA;
+    else { const turn = Math.PI * 2; pose.spin -= Math.round(pose.spin / turn) * turn; pose.spin *= Math.exp(-dt * 16); }
     worldPos.set(s.x, y + s.air, -s.d);
     root.position.copy(worldPos);
     root.rotation.set(-SLOPE_A * (s.airborne ? 0.4 : 1), -s.heading, 0, 'YXZ');
     tumble.rotation.x = crashed ? -s.spin * 9.5 : 0;
-    // a popped ramp jump throws a full 360 (eased, done before the landing)
-    const tr = s.airborne && s.offRamp && s.popped && !crashed ? Math.min(1, s.airTime / 1.1) : 0;
-    tumble.rotation.y = tr * tr * (3 - 2 * tr) * Math.PI * 2;
+    tumble.rotation.y = -pose.spin;
+    tumble.rotation.z = Math.sin(pose.spin) * 0.22 * pose.trick;   // a little off-axis: it reads as a thrown spin, not a turntable
     tumble.position.y = crashed ? 0.55 + Math.abs(Math.sin(s.spin * 9.5)) * 0.25 : 0;
     lean.rotation.z = -s.heading * 0.78 * (s.airborne ? 0.4 : 1) + (idle ? Math.sin(time * 1.4) * 0.015 : 0);
-    const { tuck, brake, air } = pose;
+    const { tuck, brake, air, trick } = pose;
     const breathe = idle ? Math.sin(time * 2.1) * 0.012 : 0;
-    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
-    const pitch = 0.42 + 0.78 * tuck + 0.1 * brake - 0.12 * air;
+    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air - 0.1 * trick + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
+    const pitch = 0.42 + 0.78 * tuck + 0.1 * brake - 0.12 * air + 0.2 * trick;
     P.hip.set(0, H, 0.06 + 0.1 * tuck);
     P.neck.set(0, H + 0.58 * Math.cos(pitch), P.hip.z - 0.58 * Math.sin(pitch));
     seg(torso, P.hip, P.neck); torso.scale.x = 1; torso.scale.z = 1;
@@ -156,9 +216,11 @@ export function buildSkier({ scene, paper }) {
     head.rotation.set(0.25 * tuck - 0.1, -s.steer * 0.25, 0);
     [-1, 1].forEach((sd, i) => {
       // legs: ankle -> knee -> hip with the knee pushed forward
-      const plow = 0.3 * brake * sd + 0.42 * air * sd;
-      skis[i].rotation.set(0.12 * air, plow, 0); skis[i].position.set(sd * (0.17 + 0.1 * brake), i ? air * 0.07 : 0, 0);
-      P.a.set(sd * (0.17 + 0.1 * brake), 0.17, 0.02); P.b.set(sd * 0.12, H, P.hip.z);
+      // snowplough: tips together; plain air: a little spread; trick air: the skis cross in an X (one over the other)
+      const plow = 0.3 * brake * sd + 0.42 * air * (1 - trick) * sd + 0.6 * trick * sd;
+      const footX = sd * (0.17 + 0.1 * brake - 0.05 * trick), footY = (i ? 0.07 : 0) * air + trick * (i ? 0.2 : 0.11);
+      skis[i].rotation.set(0.12 * air + 0.16 * trick, plow, sd * 0.1 * trick); skis[i].position.set(footX, footY, -0.1 * trick);
+      P.a.set(footX, 0.17 + footY, 0.02 - 0.1 * trick); P.b.set(sd * 0.12, H, P.hip.z);
       const half = P.a.distanceTo(P.b) / 2, bone = 0.44, fwd = Math.sqrt(Math.max(0.0004, bone * bone - half * half));
       P.k.addVectors(P.a, P.b).multiplyScalar(0.5); P.k.z -= fwd; P.k.x += sd * 0.03 - sd * 0.08 * brake;
       seg(shins[i], P.a, P.k); seg(thighs[i], P.k, P.b);
@@ -178,34 +240,49 @@ export function buildSkier({ scene, paper }) {
       sc.b.rotation.x = Math.sin(time * f + sc.ph + 1.2) * amp * 1.6 - 0.1;
     });
 
-    // spray fan: the outside of the turn (both sides, low, when snowploughing)
+    // spray fan: the outside of the turn (both sides, low, when snowploughing). Its size is edge angle x speed.
     const grounded = !s.airborne && !crashed;
     const side = s.heading >= 0 ? -1 : 1;
-    const want = grounded ? Math.max(pose.carve > 0.35 ? (pose.carve - 0.35) / 0.65 : 0, pose.brake * Math.min(1, s.speed / 6) * 0.7) : 0;
+    const vK = Math.min(1, s.speed / 23), bite = pose.carve * (0.35 + 0.65 * vK);
+    pose.edge = Math.max(0, pose.edge - dt * 2.4);   // an edge snap throws one extra burst
+    const want = grounded ? Math.min(1.15, Math.max(pose.carve > 0.3 ? (pose.carve - 0.3) / 0.7 : 0, pose.brake * Math.min(1, s.speed / 6) * 0.7) + pose.edge * 0.5) : 0;
+    const size = grounded ? Math.min(2.3, 0.5 + 1.75 * Math.max(bite, pose.brake * 0.3 * Math.min(1, s.speed / 10)) + pose.edge * 0.45) : pose.fan;
+    pose.fan += (size - pose.fan) * k(10);
+    fan.scale.setScalar(Math.max(0.3, pose.fan));
     let any = false;
     for (const sh of shards) {
-      const target = want * (0.7 + 0.3 * Math.sin(time * 17 + sh.i * 2.1));
-      sh.p += (target - sh.p) * k(want > sh.p ? 14 : 7);
+      const target = want * (0.72 + 0.28 * Math.sin(time * (15 + sh.ly.z * 9) + sh.i * 2.1));
+      sh.p += (target - sh.p) * k(want > sh.p ? 16 : 7);
       if (sh.p > 0.02) any = true;
       const fanSide = pose.brake > 0.5 ? (sh.i % 2 ? 1 : -1) : side;
-      sh.yawG.rotation.y = -fanSide * (Math.PI / 2 + 0.45 + (sh.i - 3) * 0.24);
-      sh.yawG.position.set(fanSide * 0.28, 0.02, 0.25 + (sh.i - 3) * 0.05);
-      sh.pivot.rotation.x = -Math.PI / 2 + sh.p * (0.8 + (sh.i % 3) * 0.2);
+      sh.yawG.rotation.y = -fanSide * (Math.PI / 2 + 0.5 + sh.u * 1.25);
+      sh.yawG.position.set(fanSide * (0.22 + sh.ly.z * 0.25), 0.02, 0.3 + sh.u * 0.42);
+      sh.pivot.rotation.x = -Math.PI / 2 + Math.min(1.1, sh.p) * sh.ly.lift * (0.92 + (sh.i % 3) * 0.12);
     }
     fan.visible = any;
     if (grounded && want > 0.25) {
       sprayT -= dt;
       if (sprayT <= 0) {
-        sprayT = 0.045;
+        sprayT = 0.04;
         P.a.set(s.x + side * 0.35 * Math.cos(s.heading), y + 0.1, -s.d + 0.3);
-        P.b.set(side * (2 + want * 3.5) * Math.cos(s.heading), 0, -s.speed * 0.55);
-        emit(P.a, { count: 2, colors: ['#ffffff', '#f3f1ea', '#dfe4f6'], speed: [0.3, 1.4], up: [1.2, 3.2 + want * 1.5], vel: P.b, rnd });
+        P.b.set(side * (2 + want * 3.5 + bite * 3) * Math.cos(s.heading), 0, -s.speed * 0.55);
+        emit(P.a, { count: 1 + Math.round(bite * 3), colors: ['#ffffff', '#f6f1e4', '#cfd5f4'], speed: [0.3, 1.4 + bite], up: [1.2, 3.2 + want * 1.5 + bite * 2.5], vel: P.b, size: [0.8, 1.5 + bite * 1.3], rnd });
       }
     }
-    if (grounded && s.speed > 2 && Math.abs(s.d - lastTrD) > 0.62) { lastTrD = s.d; trail(s.x, groundAt(s.x, s.d) + s.ground, s.d, s.heading, 1 + pose.carve * 1.4 + pose.brake * 0.8); }
+    if (grounded && s.speed > 1.5) {
+      if (!trackDown || Math.abs(s.d - lastTrD) > 0.42 || Math.abs(s.x - lastTrX) > 0.3) { lastTrD = s.d; lastTrX = s.x; trackDown = true; trail(s.x, s.d, s.heading, 1 + pose.carve * 1.7 + pose.brake * 1.3, groundAt, s.ground); }
+    } else if (trackDown) liftTracks();
+    updateRings(dt);
     updateBits(dt, groundAt);
   }
-  function reset() { trI = 0; trails.count = 0; lastTrD = -1e9; for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true; Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0 }); }
+  function reset() {
+    for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
+    for (const r of rings) r.g.visible = false;
+    for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true;
+    Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, trick: 0, spin: 0, edge: 0, fan: 0 });
+  }
+  /** An edge snap: one extra burst of the fan. */
+  function edgeKick() { pose.edge = 1; }
 
-  return { root, update, emit, reset, worldPos, pose };
+  return { root, update, emit, shock, edgeKick, liftTracks, reset, worldPos, pose };
 }

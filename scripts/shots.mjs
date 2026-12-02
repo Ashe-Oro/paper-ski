@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Dev tool: review stills of the built game (dist/). Usage: node scripts/shots.mjs <outdir> [WxH] [query]
-// Captures title, carve, tuck, brake, air, gate, moguls, crash, finish (+ fps from the test hook).
+// Dev tool: review stills of the built game (dist/). Usage: node scripts/shots.mjs <outdir> [WxH] [query] [groups]
+// Captures title, carve, tuck, brake, a real gate pass, ramp air with a spin, moguls, a crash, the finish; logs the
+// state with each (gates passed, where the skier is in the frame, the camera contract). groups: e.g. "air,crash".
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -21,32 +22,65 @@ try {
   page.on('pageerror', (e) => console.log('pageerror:', e.message));
   await page.goto(`http://127.0.0.1:${PORT}/?${QUERY}`);
   await page.waitForFunction(() => window.__game?.ready, null, { timeout: 90000 });
-  const shot = async (n) => { await page.screenshot({ path: `${OUT}/${n}.png` }); console.log('shot', n, JSON.stringify(await page.evaluate(() => ({ ...window.__game.perf(), d: window.__game.state().distance, phase: window.__game.state().phase })))); };
+  const shot = async (n) => {
+    await page.screenshot({ path: `${OUT}/${n}.png` });
+    console.log('shot', n, JSON.stringify(await page.evaluate(() => { const g = window.__game, s = g.state(), c = g.camera(); return { fps: g.perf().fps, d: s.distance, phase: s.phase, gatesPassed: s.gatesPassed, gatesMissed: s.gatesMissed, score: s.score, air: s.air, spin: s.spin, screen: g.debug.screen(), cam: { behind: c.behind, height: c.height, lateral: c.lateral } }; })));
+  };
   const G = (fn, arg) => page.evaluate(fn, arg);
-  await sleep(1500); await shot('01-title');
-  await page.keyboard.press('Enter'); await sleep(1300); await shot('02-countdown');
+  const only = process.argv[5] ? new Set(process.argv[5].split(',')) : null;   // e.g. "air,crash": just those groups
+  const want = (k) => !only || only.has(k);
+  if (want('title')) { await sleep(1500); await shot('01-title'); }
+  await page.keyboard.press('Enter');
+  if (want('title')) { await sleep(1300); await shot('02-countdown'); }
   await G(() => { window.__game.debug.setInvincible(true); window.__game.debug.skipCountdown(); });
-  await G(() => window.__game.debug.teleport(45)); await sleep(1800); await shot('03-straight');
-  await page.keyboard.down('ArrowRight'); await sleep(900); await shot('04-carve-right'); await page.keyboard.up('ArrowRight');
-  await page.keyboard.down('ArrowLeft'); await sleep(1100); await shot('05-carve-left'); await page.keyboard.up('ArrowLeft');
-  await page.keyboard.down('ArrowUp'); await sleep(1500); await shot('06-tuck'); await page.keyboard.up('ArrowUp');
-  await page.keyboard.down('ArrowDown'); await sleep(450); await shot('07-brake'); await page.keyboard.up('ArrowDown');
-  const gate = await G(() => window.__game.debug.nearestGate());
-  await G((d) => window.__game.debug.teleport(d - 22), gate); await sleep(900); await shot('08-gate');
-  const ramp = await G(() => window.__game.debug.nearestRamp());
-  await G((d) => window.__game.debug.teleport(d - 30), ramp); await page.keyboard.down('ArrowUp'); await sleep(900); await shot('09-ramp-approach');
-  await page.waitForFunction((d) => window.__game.state().distance > d + 8.5, ramp, { timeout: 8000 }).catch(() => {});
-  await page.keyboard.press('Space'); await sleep(420); await shot('10-air'); await page.keyboard.up('ArrowUp'); await sleep(1300); await shot('11-landed');
-  const mog = await G(() => window.__game.debug.course.mogulFields[0][0]);
-  await G((d) => window.__game.debug.teleport(d - 16), mog); await sleep(700); await shot('12-moguls');
-  // crash into the next on-piste obstacle
-  await G(() => { const g = window.__game.debug.game, c = window.__game.debug.course; window.__game.debug.setInvincible(false);
-    const o = c.obstacles.find((q) => q.d > g.skier.d + 60 && Math.abs(q.x - c.lineX(q.d)) < 12); window.__game.debug.teleport(o.d - 9); g.skier.x = o.x; });
-  await page.waitForFunction(() => window.__game.state().phase === 'crashed', null, { timeout: 5000 }).catch(() => {});
-  await sleep(350); await shot('13-crash');
-  await G(() => { window.__game.debug.setInvincible(true); window.__game.debug.teleport(window.__game.state().courseLength - 60); }); await sleep(1500); await shot('14-finish-approach');
-  await page.waitForFunction(() => window.__game.state().phase === 'finished', null, { timeout: 20000 }).catch(() => {});
-  await sleep(2000); await shot('15-finish-sheet');
+  if (want('carve')) {
+    await G(() => window.__game.debug.teleport(45)); await sleep(1800); await shot('03-straight');
+    await page.keyboard.down('ArrowRight'); await sleep(900); await shot('04-carve-right'); await page.keyboard.up('ArrowRight');
+    await page.keyboard.down('ArrowLeft'); await sleep(1100); await shot('05-carve-left'); await page.keyboard.up('ArrowLeft');
+    await page.keyboard.down('ArrowUp'); await sleep(1500); await shot('06-tuck');
+    // the same carve at tuck speed: the spray fan should be clearly bigger than in 04
+    await sleep(1200); await page.keyboard.down('ArrowRight'); await sleep(800); await shot('06b-carve-fast'); await page.keyboard.up('ArrowRight'); await page.keyboard.up('ArrowUp');
+    await page.keyboard.down('ArrowDown'); await sleep(450); await shot('07-brake'); await page.keyboard.up('ArrowDown');
+  }
+  if (want('gate')) {
+    // a real gate pass: line up 25 m before the next gate at the gate's own x, hold still, catch the pass
+    const gate = await G(() => { const g = window.__game.debug.nextGate(); window.__game.debug.teleportTo(g.d - 25, g.x); return g; });
+    await page.waitForFunction((d) => window.__game.state().distance > d - 9, gate.d, { timeout: 8000 }).catch(() => {});
+    await shot('08-gate-approach');
+    await page.waitForFunction((d) => window.__game.state().distance > d + 2.5, gate.d, { timeout: 8000 }).catch(() => {});
+    await sleep(140); await shot('08-gate');
+    console.log('gate pass', JSON.stringify(await G(() => ({ gatesPassed: window.__game.state().gatesPassed, gatesMissed: window.__game.state().gatesMissed }))));
+  }
+  if (want('air')) {
+    const ramp = await G(() => window.__game.debug.nearestRamp());
+    const rx = await G(() => window.__game.debug.course.ramps.find((p) => p.d > window.__game.state().distance).x);
+    await G(([d, x]) => window.__game.debug.teleportTo(d - 34, x), [ramp, rx]); await page.keyboard.down('ArrowUp'); await sleep(900); await shot('09-ramp-approach');
+    await page.waitForFunction((d) => window.__game.state().distance > d + 8.6, ramp, { timeout: 8000 }).catch(() => {});
+    await page.keyboard.press('Space'); await page.keyboard.up('ArrowUp'); await page.keyboard.down('ArrowRight');
+    await sleep(330); await shot('10-air-launch'); await sleep(330); await shot('10-air'); await sleep(420); await shot('10-air-peak'); await sleep(420); await shot('10-air-fall');
+    await page.keyboard.up('ArrowRight');
+    await page.waitForFunction(() => !window.__game.state().airborne, null, { timeout: 5000 }).catch(() => {});
+    await sleep(110); await shot('11-landed'); await sleep(900); await shot('11b-after-landing');
+  }
+  if (want('moguls')) {
+    const mog = await G(() => window.__game.debug.course.mogulFields[0][0]);
+    await G((d) => window.__game.debug.teleport(d - 16), mog); await sleep(700); await shot('12-moguls');
+  }
+  if (want('crash')) {
+    // crash into the next on-piste pine
+    await G(() => { const g = window.__game.debug.game, c = window.__game.debug.course; window.__game.debug.setInvincible(false);
+      const o = c.obstacles.find((q) => q.kind === 'tree' && q.d > g.skier.d + 60 && Math.abs(q.x - c.lineX(q.d)) < 12); window.__game.debug.teleportTo(o.d - 16, o.x); });
+    await sleep(500); await shot('13-crash-before');
+    await page.waitForFunction(() => window.__game.state().phase === 'crashed', null, { timeout: 5000 }).catch(() => {});
+    await sleep(350); await shot('13-crash'); await sleep(500); await shot('13b-crash-late');
+    await G(() => window.__game.debug.setInvincible(true));
+  }
+  if (want('finish')) {
+    await G(() => { window.__game.debug.setInvincible(true); window.__game.debug.teleport(window.__game.state().courseLength - 60); }); await sleep(1500); await shot('14-finish-approach');
+    await page.waitForFunction(() => window.__game.state().phase === 'finished', null, { timeout: 20000 }).catch(() => {});
+    await sleep(2000); await shot('15-finish-sheet');
+  }
+  console.log('sfx', JSON.stringify(await G(() => { const x = window.__game.debug.sfx(); return { calls: x.calls, events: Object.keys(x.map).length }; })));
 } finally {
   try { await browser?.close(); } catch {}
   try { process.kill(-server.pid, 'SIGTERM'); } catch {}

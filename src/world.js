@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as P2 from './papercraft/lib/paperkit-2d.js';
 import { paperMaterial, makeCard, PAPER_LIGHT } from './papercraft/lib/paperkit-3d.js';
-import { baseY, centreX, SLOPE, HALF_W, rng } from './game/course.js';
+import { baseY, centreX, SLOPE, HALF_W, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
 
 export const COL = {
   snow: '#f3f1ea', snowShade: '#e3e6f3', shadow: '#96a0e0', sky: '#5d9bd6', ink: '#33304a', cream: '#efe3c8',
@@ -35,8 +35,8 @@ export function popCurve(t) {
   return 1 - Math.exp(-a * t) * (Math.cos(w * t) + (a / w) * Math.sin(w * t));
 }
 
-function sheetTextures(renderer, { color, seed = 7, unitsPerTile = 6, strength = 2.5, draw = null, fibres = 1, mottle = 0.05, maxAniso = 8 }) {
-  const sheet = P2.paperSheet({ size: 512, color, seed, fibres, mottle });
+function sheetTextures(renderer, { color, seed = 7, unitsPerTile = 6, strength = 2.5, draw = null, fibres = 1, mottle = 0.05, maxAniso = 8, ...sheetOpts }) {
+  const sheet = P2.paperSheet({ size: 512, color, seed, fibres, mottle, ...sheetOpts });
   if (draw) draw(sheet.getContext('2d'), 512);
   const aniso = Math.min(maxAniso, renderer.capabilities.getMaxAnisotropy());
   const map = new THREE.CanvasTexture(sheet); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = aniso;
@@ -54,38 +54,64 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   const range = (a, b) => a + r() * (b - a);
   const card = (pts, paint, o = {}) => makeCard(pts, { paint, paper, thickness: 0.06, edgeWidth: 0.05, pxPerUnit: 48, contact: CONTACT, back: 'mirror', ...o });
 
-  // ---- the slope: one folded sheet (flat-shaded facets = fold creases), fibre you can see, groomed lines ----------
+  // ---- the slope: one sheet of white cardstock folded into big facets. Every facet is its own flat panel: the ones
+  // turned to the key stay white, the ones turned away take a soft lilac shade, so the creases read from any distance.
+  // The sheet itself is quiet (no mottle, no speckle): only long pale fibres and faint grooming lines. ---------------
   const X0 = -156, X1 = 156, DX = 6, D0 = -150, D1 = course.length + 570, DD = 6;
   const cols = Math.round((X1 - X0) / DX) + 1, rows = Math.round((D1 - D0) / DD) + 1;
-  const snowTex = sheetTextures(renderer, { color: '#fbfaf6', seed: 11, unitsPerTile: 6, strength: 2, fibres: 0.7, mottle: 0.02,
-    draw: (g, S) => {   // groomed corduroy: faint lilac lines down the fall line
+  const snowTex = sheetTextures(renderer, { color: '#f6f4ee', seed: 11, unitsPerTile: 7, strength: 1.1, fibres: 0, mottle: 0, grain: 0.004, tooth: 0.008, inclusions: 0,
+    draw: (g, S) => {
       const q = rng(5);
-      for (let i = 0; i < 26; i++) { g.strokeStyle = `rgba(120,132,200,${0.04 + q() * 0.05})`; g.lineWidth = 1 + q() * 1.5; const x = (i + 0.5) * S / 26; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, S); g.stroke(); }
+      g.lineCap = 'round';
+      // long soft fibres of the sheet (pale lilac and white, wrapped so the tile repeats cleanly)
+      for (let i = 0; i < 150; i++) {
+        const x = q() * S, y = q() * S, a = (q() - 0.5) * 0.5 + (q() < 0.3 ? Math.PI / 2 : 0), len = 14 + q() * 46, bend = (q() - 0.5) * len * 0.35;
+        const dx = Math.cos(a) * len, dy = Math.sin(a) * len;
+        g.strokeStyle = q() < 0.6 ? `rgba(150,160,220,${0.07 + q() * 0.05})` : `rgba(255,255,255,${0.25 + q() * 0.25})`; g.lineWidth = 0.8 + q() * 0.9;
+        for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + dx / 2 - dy / len * bend, y + oy + dy / 2 + dx / len * bend, x + ox + dx, y + oy + dy); g.stroke(); }
+      }
+      // groomed corduroy: crisp, faint lilac lines down the fall line
+      for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(128,140,214,${0.04 + q() * 0.03})`; g.lineWidth = 1.2 + q() * 0.8; const x = (i + 0.5) * S / 14; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, S); g.stroke(); }
     } });
-  const heights = new Float32Array(cols * rows);
+  const heights = new Float32Array(cols * rows), diag = new Uint8Array(cols * rows);
   {
-    const pos = new Float32Array(cols * rows * 3), uv = new Float32Array(cols * rows * 2), colr = new Float32Array(cols * rows * 3);
-    const cA = new THREE.Color(), piste = new THREE.Color('#ffffff'), off = new THREE.Color('#eceef8');
+    const px = new Float32Array(cols * rows), q = rng(course.seed * 17 + 3);
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const x = X0 + i * DX, d = D0 + j * DD, k = j * cols + i;
       const u = Math.max(0, Math.abs(x - centreX(d)) - HALF_W + 2);
-      const rough = 0.07 + Math.min(1, u / 14) * 0.75;
-      const y = baseY(d, x) + (r() - 0.5) * 2 * rough;
-      heights[k] = y;
-      pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = -d;
-      uv[k * 2] = x; uv[k * 2 + 1] = d;
-      cA.copy(piste).lerp(off, Math.min(1, u / 10)).multiplyScalar(0.975 + r() * 0.05);
-      colr[k * 3] = cA.r; colr[k * 3 + 1] = cA.g; colr[k * 3 + 2] = cA.b;
+      const pad = course.ramps.some((p) => d > p.d - 24 && d < p.d + p.len + 6 && Math.abs(x - p.x) < p.w / 2 + 7);   // pressed flat where a ramp is glued on
+      const rough = pad ? 0.015 : 0.15 + Math.min(1, u / 14) * 0.8;
+      heights[k] = baseY(d, x) + (q() - 0.5) * 2 * rough; px[k] = u;
+      diag[k] = q() < 0.5 ? 1 : 0;
     }
-    const idx = [];
+    const nTri = (cols - 1) * (rows - 1) * 2;
+    const pos = new Float32Array(nTri * 9), uv = new Float32Array(nTri * 6), colr = new Float32Array(nTri * 9);
+    // paper tones, lit side to shaded side (values above 1 keep the lit panels a clean white under the warm key)
+    const TONES = [[1.07, 1.06, 1.03], [1.02, 1.015, 1.0], [0.955, 0.962, 1.02], [0.885, 0.9, 1.01], [0.82, 0.845, 0.99]];
+    const KEY = new THREE.Vector3(-0.78, 0.92, 0.5).normalize(), FLATN = new THREE.Vector3(0, 1, -SLOPE).normalize(), base = FLATN.dot(KEY);
+    const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3();
+    let t = 0;
+    const tri = (ia, ja, ib, jb, ic, jc) => {
+      const P3 = [[ia, ja, A], [ib, jb, B], [ic, jc, C]];
+      let off = 0;
+      for (const [i, j, V] of P3) { const k = j * cols + i; V.set(X0 + i * DX, heights[k], -(D0 + j * DD)); off += px[k] / 3; }
+      N.subVectors(B, A).cross(C.clone().sub(A)).normalize(); if (N.y < 0) N.negate();
+      // how far this panel is turned from the key, stretched so the gentle piste folds still show, plus a little chance
+      const turn = (base - N.dot(KEY)) * (off < 3 ? 26 : 9) + (q() - 0.5) * 0.9 + Math.min(1, off / 16) * 0.5;
+      const tone = TONES[Math.max(0, Math.min(TONES.length - 1, Math.round(1.2 + turn * 1.5)))];
+      for (const [, , V] of P3) {
+        pos[t * 3] = V.x; pos[t * 3 + 1] = V.y; pos[t * 3 + 2] = V.z; uv[t * 2] = V.x; uv[t * 2 + 1] = -V.z;
+        colr[t * 3] = tone[0]; colr[t * 3 + 1] = tone[1]; colr[t * 3 + 2] = tone[2]; t++;
+      }
+    };
     for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
-      const A = j * cols + i, B = A + 1, C = A + cols, D = C + 1;
-      if ((i + j) % 2 === 0) idx.push(A, B, D, A, D, C); else idx.push(A, B, C, B, D, C);
+      if (diag[j * cols + i]) { tri(i, j, i + 1, j, i + 1, j + 1); tri(i, j, i + 1, j + 1, i, j + 1); }
+      else { tri(i, j, i + 1, j, i, j + 1); tri(i + 1, j, i + 1, j + 1, i, j + 1); }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setAttribute('color', new THREE.BufferAttribute(colr, 3)); geo.setIndex(idx); geo.computeVertexNormals();
-    const mat = paperMaterial({ map: snowTex.map, normalMap: snowTex.normalMap, normalScale: 0.22, vertexColors: true });
+    geo.setAttribute('color', new THREE.BufferAttribute(colr, 3)); geo.computeVertexNormals();
+    const mat = paperMaterial({ map: snowTex.map, normalMap: snowTex.normalMap, normalScale: 0.12, vertexColors: true });
     mat.flatShading = true;
     const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'slope';
     scene.add(mesh);
@@ -96,7 +122,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const i = Math.min(cols - 2, Math.max(0, Math.floor(fx0))), j = Math.min(rows - 2, Math.max(0, Math.floor(fd0)));
     const fx = Math.min(1, Math.max(0, fx0 - i)), fd = Math.min(1, Math.max(0, fd0 - j));
     const A = heights[j * cols + i], B = heights[j * cols + i + 1], C = heights[(j + 1) * cols + i], D = heights[(j + 1) * cols + i + 1];
-    if ((i + j) % 2 === 0) return fx >= fd ? A + (B - A) * fx + (D - B) * fd : A + (C - A) * fd + (D - C) * fx;
+    if (diag[j * cols + i]) return fx >= fd ? A + (B - A) * fx + (D - B) * fd : A + (C - A) * fd + (D - C) * fx;
     return fx + fd <= 1 ? A + (B - A) * fx + (C - A) * fd : D + (C - D) * (1 - fx) + (B - D) * (1 - fd);
   }
 
@@ -106,13 +132,16 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   let pointer = 0, sorted = false;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _s = new THREE.Vector3(), _p = new THREE.Vector3();
   const dirty = new Set();
-  function addInstance(mesh, index, x, d, yaw, scale, reach, sink = 0) {
+  const byRef = new Map();    // course obstacle -> its pop item (a crash knocks the tree flat on its hinge)
+  function addInstance(mesh, index, x, d, yaw, scale, reach, sink = 0, ref = null) {
     const y = groundY(x, d) - sink;
     const apply = (p) => {
       _e.set(FLAT * (1 - p), yaw, 0); _q.setFromEuler(_e); _p.set(x, y, -d); _s.setScalar(scale);
       mesh.setMatrixAt(index, _m.compose(_p, _q, _s)); dirty.add(mesh);
     };
-    pops.push({ key: d - reach, d, apply, hash: r(), size: 0, x });
+    const item = { key: d - reach, d, apply, hash: r(), size: 0, x };
+    if (ref) byRef.set(ref, item);
+    pops.push(item);
   }
   /** Hinge a piece on the slope at (x, d), turned by yaw; it lies back flat until the skier comes within reach. */
   function addHinged(obj, x, d, yaw = 0, reach = 125, size = 0.4, lift = 0) {
@@ -125,13 +154,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   function resetPops(skierD, time, intro = false) {
     if (!sorted) { pops.sort((a, b) => a.key - b.key); sorted = true; }
     active.length = 0;
-    for (const it of pops) { it.apply(0); it.t0 = null; }
+    for (const it of pops) { it.apply(0); it.t0 = null; it.mode = null; it.up = false; }
     pointer = 0;
     updatePops(skierD, time, intro ? 'intro' : 'reset');
   }
   function updatePops(skierD, time, mode = null) {
     while (pointer < pops.length && pops[pointer].key <= skierD) {
       const it = pops[pointer++], dist = it.d - skierD, reach = it.d - it.key;
+      it.up = true;
       if (dist < -30) { it.apply(1); continue; }
       const late = dist < reach - 10;
       if (late && (test || (mode !== 'intro' && dist < 40))) { it.apply(1); continue; }
@@ -143,8 +173,18 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       const it = active[k], t = time - it.t0;
       if (t <= 0) continue;
       if (!it.spoke) { it.spoke = true; if (onFlap && it.size > 0) onFlap(it); }
-      it.apply(popCurve(t));
-      if (t > 1.3) { active[k] = active[active.length - 1]; active.pop(); }
+      let done = t > 1.3;
+      if (it.mode === 'knock') {          // slapped flat (fast, with one small bounce), lies there, then springs back up
+        const f = t / 0.16;
+        if (f < 1) it.apply(1 - f * f);
+        else if (t < it.hold) it.apply(Math.max(0, 0.07 * Math.exp(-(t - 0.16) * 9) * Math.abs(Math.sin((t - 0.16) * 21))));
+        else it.apply(popCurve(t - it.hold));
+        done = t > it.hold + 1.3;
+      } else if (it.mode === 'flutter') { // a passing skier's wake: the card rocks on its hinge and settles
+        it.apply(1 - it.amp * Math.exp(-4.2 * t) * Math.sin(15 * t)); done = t > 1.2;
+        if (done) it.apply(1);
+      } else it.apply(popCurve(t));
+      if (done) { it.mode = null; active[k] = active[active.length - 1]; active.pop(); }
     }
     for (const m of dirty) m.instanceMatrix.needsUpdate = true;
     dirty.clear();
@@ -190,7 +230,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const list = allTrees.filter((t) => t.v % pineKinds.length === v);
     const mesh = new THREE.InstancedMesh(k.geometry, k.material, list.length);
     mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = `pines-${v}`;
-    list.forEach((t, i) => addInstance(mesh, i, t.x, t.d, range(-0.5, 0.5), t.scale, Math.abs(t.x - centreX(t.d)) < HALF_W ? 130 : 215, 0.05));
+    list.forEach((t, i) => addInstance(mesh, i, t.x, t.d, range(-0.5, 0.5), t.scale, Math.abs(t.x - centreX(t.d)) < HALF_W ? 130 : 215, 0.05, t));
     scene.add(mesh);
   });
 
@@ -231,34 +271,74 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
-  // ---- jump ramps: a folded cardstock wedge with chevrons, bunting poles beside the landing -------------------------
+  // ---- jump ramps: a folded cardstock wedge. A long gentle panel, a fold, a steep kicker with the mountain emblem;
+  // kraft side flaps folded up past the deck (their inner faces are what the chase camera sees: they make it a wedge),
+  // tall pennants at the lip corners, red chevrons lying on the snow on the way in. ------------------------------------
+  const mountain = (g, cx, y0, w, h) => {   // the emblem: two cut peaks
+    g.beginPath(); g.moveTo(cx - w / 2, y0); g.lineTo(cx - w * 0.14, y0 + h); g.lineTo(cx + w * 0.08, y0 + h * 0.52); g.lineTo(cx + w * 0.22, y0 + h * 0.74); g.lineTo(cx + w / 2, y0); g.fill();
+  };
+  const mountainSnow = (g, cx, y0, w, h) => {
+    g.beginPath(); g.moveTo(cx - w * 0.14, y0 + h); g.lineTo(cx - w * 0.28, y0 + h * 0.6); g.lineTo(cx - w * 0.17, y0 + h * 0.7); g.lineTo(cx - w * 0.1, y0 + h * 0.56); g.lineTo(cx - w * 0.02, y0 + h * 0.72); g.fill();
+    g.beginPath(); g.moveTo(cx + w * 0.22, y0 + h * 0.74); g.lineTo(cx + w * 0.13, y0 + h * 0.5); g.lineTo(cx + w * 0.22, y0 + h * 0.56); g.lineTo(cx + w * 0.31, y0 + h * 0.5); g.fill();
+  };
   for (const p of course.ramps) {
     const g = new THREE.Group();
-    const y0 = baseY(p.d, p.x), L = p.len * Math.sqrt(1 + SLOPE * SLOPE), top = Math.hypot(L, p.h), al = Math.atan2(p.h, L);
-    g.position.set(p.x, y0 - 0.06, -p.d); g.rotation.x = -SLOPE_A;
-    const hw = p.w / 2;
-    const deck = card([[-hw, 0], [hw, 0], [hw, top], [-hw, top]], (P) => {
-      P.fill('#efe3c8'); P.felt(0.4);
-      P.layer((gg) => { for (let k = 0; k < 3; k++) { const y = 1.4 + k * 3.1; for (const s of [-1, 1]) { gg.beginPath(); gg.moveTo(s * 0.5, y + 1.5); gg.lineTo(s * (hw - 0.8), y); gg.lineTo(s * (hw - 0.8), y + 1.1); gg.lineTo(s * 0.5, y + 2.6); gg.fill(); } } }, COL.red, { lip: 0.6, shadow: 0.7 });
-      P.layer((gg) => { gg.fillRect(-hw, top - 0.55, p.w, 0.55); }, COL.blue, { lip: 0.6, shadow: 0.7 });
-      P.draw((gg) => { gg.strokeStyle = 'rgba(90,70,40,0.25)'; gg.lineWidth = 0.05; for (const fx of [-hw / 3, hw / 3]) { gg.beginPath(); gg.moveTo(fx, 0); gg.lineTo(fx, top); gg.stroke(); } });
-    }, { pxPerUnit: 40, contact: null, folds: ['bottom', 'top', 'left', 'right'], back: 'kraft', seed: 60 });
-    deck.rotation.x = -(Math.PI / 2 - al); g.add(deck);
-    const sidePts = [[0, 0], [L, 0], [L, p.h]];
-    const sidePaint = (P) => { P.fill('#e6d8ba'); P.felt(0.4); P.layer([[L - 3.2, 0.25], [L - 0.5, 0.25], [L - 1.85, 1.7]], COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer([[L - 2.3, 1.0], [L - 1.85, 1.7], [L - 1.4, 1.0], [L - 1.85, 1.25]], '#f7f4ec', { lip: 0.3, shadow: 0.3 }); };
+    const y0 = baseY(p.d, p.x), L = p.len * Math.sqrt(1 + SLOPE * SLOPE), hw = p.w / 2;
+    const Z1 = L * RAMP_FOLD.t, H1 = p.h * RAMP_FOLD.h, l1 = Math.hypot(Z1, H1), a1 = Math.atan2(H1, Z1), l2 = Math.hypot(L - Z1, p.h - H1), a2 = Math.atan2(p.h - H1, L - Z1);
+    g.position.set(p.x, y0 - 0.04, -p.d); g.rotation.x = -SLOPE_A;
+    const chev = (gg, y, t, reach) => { for (const s of [-1, 1]) { gg.beginPath(); gg.moveTo(0, y + reach); gg.lineTo(s * (hw - 1.1), y); gg.lineTo(s * (hw - 1.1), y + t); gg.lineTo(0, y + reach + t); gg.fill(); } };
+    // the gentle panel: cream card, two fat red chevrons pointing at the lip
+    const lower = card([[-hw, 0], [hw, 0], [hw, l1], [-hw, l1]], (P) => {
+      P.fill('#f3ead6'); P.felt(0.35);
+      P.layer((gg) => { chev(gg, 0.7, 1.25, 1.5); chev(gg, 3.4, 1.25, 1.5); }, COL.red, { lip: 0.7, shadow: 1, depth: 1.3 });
+      P.draw((gg) => { gg.fillStyle = 'rgba(90,70,40,0.16)'; gg.fillRect(-hw, l1 - 0.22, p.w, 0.22); gg.strokeStyle = 'rgba(90,70,40,0.2)'; gg.lineWidth = 0.05; for (const fx of [-hw / 3, hw / 3]) { gg.beginPath(); gg.moveTo(fx, 0); gg.lineTo(fx, l1); gg.stroke(); } });
+    }, { pxPerUnit: 44, contact: null, folds: ['bottom', 'top', 'left', 'right'], back: 'kraft', seed: 60 });
+    lower.rotation.x = -(Math.PI / 2 - a1); g.add(lower);
+    // the kicker: steeper, so it faces the camera: blue band at the lip, the mountain emblem, red corner blocks
+    const kicker = card([[-hw, 0], [hw, 0], [hw, l2], [-hw, l2]], (P) => {
+      P.fill('#fbf4e2'); P.felt(0.35);
+      P.layer((gg) => { gg.fillRect(-hw, l2 - 0.75, p.w, 0.75); }, COL.blue, { lip: 0.7, shadow: 0.9 });
+      P.layer((gg) => { for (let x = -hw + 0.3; x < hw - 0.5; x += 1.5) gg.fillRect(x, l2 - 0.55, 0.75, 0.36); }, '#fbf4e2', { lip: 0.3, shadow: 0.4 });
+      P.layer((gg) => { for (const s of [-1, 1]) { gg.beginPath(); gg.moveTo(s * hw, 0); gg.lineTo(s * (hw - 1.9), 0); gg.lineTo(s * hw, l2 - 0.95); gg.fill(); } }, COL.red, { lip: 0.7, shadow: 0.9 });
+      P.layer((gg) => mountain(gg, 0, 0.45, 4.6, l2 - 1.75), COL.blue, { lip: 0.8, shadow: 1.2, depth: 1.4 });
+      P.layer((gg) => mountainSnow(gg, 0, 0.45, 4.6, l2 - 1.75), '#fdfaf0', { lip: 0.4, shadow: 0.5 });
+    }, { pxPerUnit: 48, contact: null, folds: ['bottom', 'top', 'left', 'right'], back: 'kraft', seed: 64 });
+    kicker.position.set(0, H1, -Z1); kicker.rotation.x = -(Math.PI / 2 - a2); g.add(kicker);
+    // side flaps: kraft, folded up past the deck, a red band along the top and cream arrows running up to the lip
+    const r0 = 0.5, r1 = 0.85, rt = 1.25, sink = -0.35;
+    const railPts = [[-0.9, sink], [L + 0.12, sink], [L + 0.12, p.h + rt], [L - 0.7, p.h + rt], [Z1, H1 + r1], [0, r0], [-0.9, 0.12]];
+    const topAt = (u) => (u <= 0 ? r0 + (u / 0.9) * (r0 - 0.12) : u < Z1 ? r0 + (H1 + r1 - r0) * (u / Z1) : H1 + r1 + (p.h + rt - H1 - r1) * Math.min(1, (u - Z1) / (L - 0.7 - Z1)));
+    const railPaint = (P) => {
+      P.fill('#c59a5c'); P.felt(0.45);
+      P.draw((gg) => { gg.fillStyle = 'rgba(70,44,20,0.2)'; gg.beginPath(); gg.moveTo(0, sink); gg.lineTo(Z1, sink); gg.lineTo(Z1, H1); gg.lineTo(0, 0); gg.fill(); gg.beginPath(); gg.moveTo(Z1, sink); gg.lineTo(L, sink); gg.lineTo(L, p.h); gg.lineTo(Z1, H1); gg.fill(); });   // below the deck line: the flap's shaded foot
+      P.layer((gg) => { gg.beginPath(); gg.moveTo(-0.9, 0.12); for (const u of [0, Z1, L - 0.7, L + 0.12]) gg.lineTo(u, topAt(u)); for (const u of [L + 0.12, L - 0.7, Z1, 0]) gg.lineTo(u, topAt(u) - 0.42); gg.lineTo(-0.9, -0.1); gg.fill(); }, COL.red, { lip: 0.7, shadow: 0.9 });
+      P.layer((gg) => { for (let u = 0.9; u < L - 1.6; u += 1.55) { const y = p.h * rampProfile(u / L) + 0.02, k = (topAt(u) - 0.42 - y) * 0.92; if (k < 0.2) continue; gg.beginPath(); gg.moveTo(u, y + k * 0.1); gg.lineTo(u + 0.45, y + k * 0.1); gg.lineTo(u + 0.95, y + k * 0.5); gg.lineTo(u + 0.45, y + k * 0.9); gg.lineTo(u, y + k * 0.9); gg.lineTo(u + 0.5, y + k * 0.5); gg.fill(); } }, '#f6ecd2', { lip: 0.4, shadow: 0.5 });
+    };
     for (const s of [-1, 1]) {
-      const sd = card(sidePts, sidePaint, { pxPerUnit: 40, contact: CONTACT, seed: 61 });
-      sd.rotation.y = Math.PI / 2; sd.position.x = s * hw; g.add(sd);   // x of the outline runs downhill (-z)
+      const sd = card(railPts, railPaint, { pxPerUnit: 44, contact: null, seed: 61, thickness: 0.09 });
+      sd.rotation.y = Math.PI / 2; sd.position.x = s * (hw + 0.02); g.add(sd);   // u of the outline runs downhill (-z)
     }
-    const lip = card([[-hw, 0], [hw, 0], [hw, p.h], [-hw, p.h]], (P) => { P.fill('#d9c9a6'); P.felt(0.4); }, { pxPerUnit: 24, seed: 62 });
+    // the drop under the lip (seen when you look back up the hill)
+    const lip = card([[-hw, sink], [hw, sink], [hw, p.h], [-hw, p.h]], (P) => { P.fill('#c59a5c'); P.felt(0.4); P.layer((gg) => mountain(gg, 0, 0.5, 4.2, p.h - 1.1), COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer((gg) => mountainSnow(gg, 0, 0.5, 4.2, p.h - 1.1), '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 28, contact: null, seed: 62 });
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
     scene.add(g);
-    // side marker flags
+    // small marker flags where the ramp starts, tall pennants at the lip corners (they show how high the lip is)
     const markPts = [[-0.08, 0], [0.08, 0], [0.08, 1.75], [1.35, 2.2], [0.08, 2.65], [-0.08, 2.65]];
+    const PHt = p.h + 4.4, pennPts = [[-0.11, 0], [0.11, 0], [0.11, PHt - 1.9], [2.5, PHt - 0.95], [0.11, PHt], [-0.11, PHt]];
     for (const s of [-1, 1]) {
       const m = card(markPts, (P) => { P.fill(COL.kraft); P.layer([[0.08, 2.65], [1.35, 2.2], [0.08, 1.75]], COL.red, { lip: 0.8, shadow: 0.8 }); }, { pxPerUnit: 64, seed: 63 });
       if (s < 0) m.scale.x = -1;
-      addHinged(m, p.x + s * (hw + 1.2), p.d - 1, 0, 125, 0.3);
+      addHinged(m, p.x + s * (hw + 1.5), p.d - 1.5, 0, 125, 0.3);
+      const pn = card(pennPts, (P) => { P.fill(COL.kraft); P.layer([[0.11, PHt], [2.5, PHt - 0.95], [0.11, PHt - 1.9]], s < 0 ? COL.red : COL.blue, { lip: 0.8, shadow: 0.9 }); P.layer([[0.3, PHt - 0.55], [1.25, PHt - 0.95], [0.3, PHt - 1.35]], '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 48, seed: 65 });
+      if (s < 0) pn.scale.x = -1;
+      addHinged(pn, p.x + s * (hw + 0.75), p.d + p.len - 0.2, 0, 135, 0.45);
+    }
+    // the way in: three red chevrons of card lying on the snow
+    const cw = 2.7, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 1.15], [0, 2.4], [-cw, 1.15]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.4); gg.lineTo(-cw, 1.15); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
+    for (const [k, back] of [[0, 5.5], [1, 10.5], [2, 15.5]]) {
+      const m = new THREE.Mesh(arrow.geometry, arrow.material); m.receiveShadow = true; m.castShadow = false;
+      const d = p.d - back, x = p.x + (centreX(d) - centreX(p.d)) * 0.5;
+      m.position.set(x, baseY(d, x) + 0.07, -d - 1.2); m.rotation.x = -(Math.PI / 2 + SLOPE_A); m.scale.setScalar(1 - k * 0.12); scene.add(m);
     }
   }
 
@@ -352,14 +432,18 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const mat = paperMaterial({ vertexColors: true, side: THREE.DoubleSide, map: paper.map });
     const poleGeo = new THREE.BoxGeometry(0.22, 1, 0.22); poleGeo.translate(0, 0.5, 0);
     const poleMat = paperMaterial({ color: COL.kraft, map: paper.map, normalMap: paper.normalMap });
+    const stringMat = paperMaterial({ color: '#efe6d0' });
     for (const b of course.decor.filter((o) => o.kind === 'bunting')) {
-      const PH = 10.5, n = Math.round(b.w * 2 / 1.6), pos = [], col = [], uv = [];
-      const ends = [-1, 1].map((s) => new THREE.Vector3(b.x + s * b.w, groundY(b.x + s * b.w, b.d) + PH, -b.d));
-      for (const [k, e] of ends.entries()) { const m = new THREE.Mesh(poleGeo, poleMat); m.position.set(e.x, e.y - PH - 0.3, e.z); m.scale.y = PH + 0.3; m.castShadow = true; scene.add(m); void k; }
-      const at = (t) => { const p = new THREE.Vector3().lerpVectors(ends[0], ends[1], t); p.y -= Math.sin(Math.PI * t) * 1.7; return p; };
+      // across the piste (start, finish: high above the run) or down one side of a landing (b.d1, b.x1: lower poles)
+      const across = b.d1 == null, PH = b.h || 10.5, sag = across ? 1.7 : 1.1, drop = across ? 1.4 : 1.3, pos = [], col = [], uv = [];
+      const E = across ? [[b.x - b.w, b.d], [b.x + b.w, b.d]] : [[b.x, b.d], [b.x1, b.d1]];
+      const ends = E.map(([x, d]) => new THREE.Vector3(x, groundY(x, d) + PH, -d));
+      const n = Math.max(4, Math.round(ends[0].distanceTo(ends[1]) / (across ? 1.6 : 1.9)));
+      for (const e of ends) { const m = new THREE.Mesh(poleGeo, poleMat); m.position.set(e.x, e.y - PH - 0.3, e.z); m.scale.y = PH + 0.3; m.castShadow = true; scene.add(m); }
+      const at = (t) => { const p = new THREE.Vector3().lerpVectors(ends[0], ends[1], t); p.y -= Math.sin(Math.PI * t) * sag; return p; };
       for (let i = 0; i < n; i++) {
-        const a = at((i + 0.12) / n), c = at((i + 0.88) / n), m = at((i + 0.5) / n), cc = flagCols[i % flagCols.length];
-        pos.push(a.x, a.y, a.z, c.x, c.y, c.z, m.x, m.y - 1.4, m.z + 0.15);
+        const a = at((i + 0.12) / n), c = at((i + 0.88) / n), m = at((i + 0.5) / n), cc = flagCols[(i + (b.side > 0 ? 2 : 0)) % flagCols.length];
+        pos.push(a.x, a.y, a.z, c.x, c.y, c.z, m.x - (across ? 0 : (b.side || 1) * 0.3), m.y - drop, m.z + (across ? 0.15 : 0));
         uv.push(0, 1, 1, 1, 0.5, 0);
         for (let q = 0; q < 3; q++) col.push(cc.r, cc.g, cc.b);
       }
@@ -367,7 +451,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       geo.computeVertexNormals();
       const m = new THREE.Mesh(geo, mat); m.castShadow = true; scene.add(m);
-      const str = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4), paperMaterial({ color: '#efe6d0' }));
+      const str = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4), stringMat);
       scene.add(str);
     }
   }
@@ -478,12 +562,31 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
-  /** GATE SMASH: the brushed flag is knocked flat and springs back up on its hinge. */
+  const kick = (it, time, mode, o = {}) => {
+    if (!it || !it.up || it.mode === 'knock') return false;
+    Object.assign(it, { mode, t0: time, spoke: true, hold: 1.5, amp: 0.3 }, o);
+    if (!active.includes(it)) active.push(it);
+    return true;
+  };
+  /** A clean pass rocks both hinges. A brush (side ±1) knocks that flag flat before springing back. */
   function smashGate(gate, side, time) {
-    for (const it of gateFlags) {
-      if (it.gate !== gate || it.side !== side) continue;
-      it.apply(0); it.t0 = time; it.spoke = true;
-      if (!active.includes(it)) active.push(it);
+    for (const it of gateFlags) if (it.gate === gate) kick(it, time, it.side === side ? 'knock' : 'flutter', { hold: 0.55, amp: 0.34 });
+  }
+  /** Lower obstacles in the camera's sweep and let them spring back after the tumble. */
+  function clearCrashView(x, d, swing, time, hit) {
+    const back = 13, ahead = 4, hold = 1.6;
+    if (hit) kick(byRef.get(hit), time, 'knock', { hold });
+    for (let c = cellOf(d - back); c <= cellOf(d + ahead); c++) {
+      const cell = course.obstacleCells.get(c);
+      if (!cell) continue;
+      for (const o of cell) {
+        if (o === hit || o.d < d - back || o.d > d + ahead) continue;
+        const offset = swing * Math.min(1, Math.max(0, (d - o.d) / 8));
+        const half = o.kind === 'tree' ? 2.4 : 1.8;
+        if (o.x >= x + Math.min(0, offset) - half && o.x <= x + Math.max(0, offset) + half) {
+          kick(byRef.get(o), time, 'knock', { hold });
+        }
+      }
     }
   }
 
@@ -494,5 +597,5 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     for (const c of clouds) { c.m.position.x += c.v * dt; if (c.m.position.x > 1500) c.m.position.x = -1500; }
   }
 
-  return { paper, groundY, update, resetPops, smashGate, gateFlags, pops, startBanner, finishBanner, backdrop, popCount: () => pops.length };
+  return { paper, groundY, update, resetPops, smashGate, clearCrashView, gateFlags, pops, startBanner, finishBanner, backdrop, popCount: () => pops.length };
 }
