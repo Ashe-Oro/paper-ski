@@ -8,7 +8,7 @@ unset OPENAI_API_KEY ANTHROPIC_API_KEY ROCAS_OPENAI_API_KEY ROCAS_PROJECT_OPENAI
 export PATH="$HOME/.local/bin:$PATH"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT" || exit 2
 LOGS="$ROOT/agent-logs"; mkdir -p "$LOGS"
-STATE="$LOGS/loop-state.json"; LOG="$LOGS/loop.log"; STOPFILE="$LOGS/STOP"
+DIRECTION="$LOGS/ashe-direction.md"; STATE="$LOGS/loop-state.json"; LOG="$LOGS/loop.log"; STOPFILE="$LOGS/STOP"
 DEADLINE="${DEADLINE:-$(date -d '2026-12-02 07:45 EST' +%s)}"
 FABLE_MODEL="${FABLE_MODEL:-claude-fable-5-2}"; OPUS_MODEL="${OPUS_MODEL:-claude-opus-5-5}"
 CLAUDE_EFFORT="${CLAUDE_EFFORT:-high}"; CODEX_EFFORT="${CODEX_EFFORT:-high}"
@@ -130,6 +130,7 @@ write_build_prompt(){ # N DIR
     echo "Read BRIEF.md fully first (it is the spec, including the camera and NO-BLUR rules and the window.__game test-hook contract)."
     echo "Look at the draft concept art: $(ls "$ROOT"/concept/*.png 2>/dev/null | tr '\n' ' ') (open them with your image/Read tool). Use the papercraft skill in .claude/skills/papercraft, but the brief wins: NO tilt-shift, NO blur, NO vignette."
     echo
+    [ -f "$DIRECTION" ] && { echo "## Ashe's pinned creative direction (highest priority after keeping things working)"; cat "$DIRECTION"; echo; }
     if [ "$n" = 1 ] && [ -z "$(git log --oneline -1 -- src/main.js 2>/dev/null)" ]; then
       echo "## Goal: build playable v1 from the scaffold"
       echo "Create index.html + src/ game modules (keep src/papercraft/lib and src/harness.js as the kit; adapt or import as needed). Implement everything in BRIEF.md 'Gameplay v1', the Mario Kart-style chase camera with gentle carving sway, all controls, mobile buttons, the test hook, and Vitest unit tests for the pure logic. Set package.json version to 1.0.0 and add a CHANGELOG.md entry for 1.0.0. Write a short README.md (controls, run commands)."
@@ -159,13 +160,16 @@ write_review_prompt(){ # N DIR
     echo "You are the art director + game-feel reviewer for Ashe's papercraft downhill skiing game in $ROOT (spec: BRIEF.md; concept art: concept/*.png)."
     echo "Open and LOOK at these real gameplay screenshots from this round: $(ls "$2"/*.png 2>/dev/null | tr '\n' ' ')"
     echo "Also skim the code (src/) and git log/diff for this round. Verification result:"; head -40 "$2/verify-summary.md"
+    [ -f "$DIRECTION" ] && { echo; echo "## Ashe's pinned creative direction (judge against this; your priorities must push the game toward it)"; cat "$DIRECTION"; }
     echo
     echo "Write your review in Markdown with exactly these sections:"
-    echo "## Scores (1-10 each, one line of reasoning each): gameplay, visuals, controls, papercraft craft, camera (Mario Kart chase + gentle sway), no-blur crispness"
+    echo "## Scores (1-10 each, one line of reasoning each): gameplay, arcade juice (Burnout/NFL Blitz energy: boost, callouts, combos, big air, impacts, SFX), visuals, controls, papercraft craft, camera (Mario Kart chase + gentle sway), no-blur crispness"
     echo "## What works"
     echo "## Next priorities"
-    echo "A numbered list of 3-6 concrete, high-impact, buildable-in-one-round changes for the next builder, most important first, each with file/area hints and how to verify. Broken or ugly things first. When the basics are solid, pick from: better carving feel and edge grip, snow spray, pop-up alpine props on hinges, jump tricks and ramps/moguls, multiple runs/difficulty, crisp morning / golden-hour / snowfall paper lighting variations, synthesized paper audio, ghost run + local leaderboard, polished mobile touch controls, title/finish card craft."
-    echo "Keep NO blur, Mario Kart chase camera and the test-hook contract as hard constraints. Do not edit files."
+    echo "A numbered list of 3-6 concrete, high-impact, buildable-in-one-round changes for the next builder, most important first, each with file/area hints and how to verify. Broken or ugly things first. When the basics are solid, favour Ashe's arcade direction (turbo meter, NEAR MISS/GATE SMASH/BIG AIR callouts, combo multipliers, explosive air + landing shockwaves, speed FOV + crisp paper rush lines, punchy SFX), then: better carving feel and edge grip, snow spray, pop-up alpine props on hinges, jump tricks and ramps/moguls, multiple runs/difficulty, crisp morning / golden-hour / snowfall paper lighting variations, synthesized paper audio, ghost run + local leaderboard, polished mobile touch controls, title/finish card craft."
+    echo "Keep NO blur, Mario Kart chase camera, pure handmade papercraft (no GLB/asset packs) and the test-hook contract as hard constraints. Do not edit files."
+    echo "Be a tough judge: 9+ means it truly looks amazing and is a blast to play, ready to show Ashe."
+    echo "End your review with ONE final machine-readable line exactly like: SCORES_JSON: {\"gameplay\": 7, \"arcade\": 6, \"visuals\": 7, \"controls\": 8, \"papercraft\": 7, \"camera\": 8, \"crisp\": 9}"
   } > "$pf"; echo "$pf"
 }
 review_step(){ # N DIR -> writes DIR/review.md
@@ -213,10 +217,21 @@ while ! should_stop; do
   setstate status='"reviewing"'
   REVIEWER=""
   if [ -n "$(ls "$D"/*.png 2>/dev/null)" ] && review_step "$n" "$D"; then
-    sed -n '/^## Next priorities/,$p' "$D/review.md" > "$LOGS/next-priorities.md"
-    [ -s "$LOGS/next-priorities.md" ] || cp "$D/review.md" "$LOGS/next-priorities.md"
+    sed -n '/^## Next priorities/,$p' "$D/review.md" > "$D/next-priorities.md"
+    [ -s "$D/next-priorities.md" ] || cp "$D/review.md" "$D/next-priorities.md"
+    { echo "> Pinned: also follow agent-logs/ashe-direction.md (Ashe's arcade direction) — it is never overwritten by reviews."; echo; cat "$D/next-priorities.md"; } > "$LOGS/next-priorities.md"
     summ="$(sed -n '/^## Scores/,/^## What works/p' "$D/review.md" | head -12 | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().strip()[:1200]))')"
     setstate latest_review_summary="$summ" latest_review="\"$D/review.md\"" last_reviewer="\"$REVIEWER\""
+    sc="$(grep -oE 'SCORES_JSON: *\{.*\}' "$D/review.md" | tail -1 | sed 's/^SCORES_JSON: *//')"
+    if [ -n "$sc" ] && echo "$sc" | python3 -c 'import json,sys; json.load(sys.stdin)' 2>/dev/null; then
+      setstate latest_scores="$sc"
+      hp="$(echo "$sc" | python3 -c 'import json,sys; d=json.load(sys.stdin); fun=min(d.get("gameplay",0),d.get("arcade",0)); print("yes" if d.get("visuals",0)>=9 and fun>=9 and (REVIEWER_OK:=True) else "no")')"
+      if [ "$hp" = yes ] && [ $green = 0 ] && [ "$(getstate phase1_high_polish)" != "True" ]; then
+        setstate phase1_high_polish=true phase1_high_polish_round=$n phase1_high_polish_at="\"$(date '+%F %T %Z')\"" phase2_ready=true \
+          phase2_note='"Phase 1 hit >=9 visuals+fun. Routine may start ThreeJS Assets ski-resort pack version in /workspace/ski-resort-3d (separate project)."'
+        log "PHASE 1 HIGH-POLISH reached in round $n: $sc"
+      fi
+    fi
   else
     log "review skipped/failed; next round uses verification output"
     { echo "## Next priorities"; echo "1. Make verification green. Failures:"; head -60 "$D/verify-summary.md"; } > "$LOGS/next-priorities.md"

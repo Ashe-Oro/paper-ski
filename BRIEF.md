@@ -12,7 +12,14 @@ A handmade **papercraft** downhill skiing game in three.js (Vite, ES modules, `t
 - **NO BLUR. Absolutely no tilt-shift / depth-of-field / vignette / bokeh / top-or-bottom blur bands.** Whole frame crisp.
   If you use `PaperPost`/harness lens from `src/papercraft/lib/paperkit-3d.js`, pass `maxBlur: 0, vignette: 0, chroma: 0`
   (exactly like Tabletop Racer papercraft v3.6.0, see `reference/racer-main.js.txt` line ~67). Never add any other blur pass.
-- Draft concept art lives in `concept/` (look at the PNGs/specs there). Match the mood and craft, don't copy pixels.
+- Draft concept art lives in `concept/`: `01-carving-hero.png`, `02-ski-jump-air.png`, `03-hud-finish.png` (ChatGPT image drafts) and `crayon-design.png` (Crayon visual concept plan, "Paper Peak Rally"; readable transcription in `concept/crayon-plan.md` — use its palette, pieces, HUD and feel ideas). Match the mood and craft, don't copy pixels.
+
+## Ashe's creative direction (pinned — overrides any "realistic" instinct)
+**Pure handmade papercraft only: no ThreeJS Assets packs, no GLB/GLTF models, no downloaded textures; build every asset in code.** Read `agent-logs/ashe-direction.md` every round (persistent copy below). **Burnout Revenge meets NFL Blitz — more Blitz
+than Madden.** Heavily gamified arcade: explosive big air off ramps, turbo/boost meter charged by chaining gates and close
+shaves, chunky pop-up callouts ("NEAR MISS!", "GATE SMASH!", "BIG AIR!", "COMBO x3"), combo multipliers, snappy speed FOV
+kick + crisp cut-paper rush lines (still ZERO blur of any kind), juicy landing shockwaves and cut-paper snow bursts, small
+screen shake, chunky bold stylised papercraft, punchy synthesized arcade SFX. Keep the five core controls simple.
 
 ## Reuse
 - `src/papercraft/lib/` (paperkit-3d.js, paper-motion.js, paper-sound.js, paper-life.js...) and `src/harness.js` are the proven

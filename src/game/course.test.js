@@ -1,0 +1,89 @@
+import { describe, it, expect } from 'vitest';
+import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, HALF_W, EDGE, GATE_HALF, SLOPE } from './course.js';
+
+describe('course generation', () => {
+  const c = generateCourse(1);
+  it('is deterministic for a seed', () => {
+    const b = generateCourse(1);
+    expect(b.gates).toEqual(c.gates); expect(b.obstacles.length).toBe(c.obstacles.length); expect(b.ramps).toEqual(c.ramps);
+    expect(generateCourse(2).gates).not.toEqual(c.gates);
+  });
+  it('has a sane length, gates, ramps and moguls', () => {
+    expect(c.length).toBeGreaterThan(900);
+    expect(c.gates.length).toBeGreaterThanOrEqual(14);
+    expect(c.ramps.length).toBeGreaterThanOrEqual(3);
+    expect(c.moguls.length).toBeGreaterThan(20);
+  });
+  it('gates alternate colour, run in order and sit on the piste', () => {
+    c.gates.forEach((g, i) => {
+      if (i) { expect(g.d).toBeGreaterThan(c.gates[i - 1].d + 40); expect(g.color).not.toBe(c.gates[i - 1].color); }
+      expect(Math.abs(g.x - centreX(g.d)) + g.half).toBeLessThan(HALF_W);
+      expect(g.half).toBe(GATE_HALF);
+    });
+    expect(c.gates[0].d).toBeGreaterThan(60);
+    expect(c.gates.at(-1).d).toBeLessThan(c.length - 30);
+  });
+  it('keeps the racing line and the landing zones clear of obstacles', () => {
+    for (const o of c.obstacles) {
+      const onPiste = Math.abs(o.x - centreX(o.d)) < HALF_W;
+      if (!onPiste) continue;
+      expect(Math.abs(o.x - c.lineX(o.d))).toBeGreaterThan(o.r + 2);
+      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 50).toBe(true);
+      for (const g of c.gates) expect(Math.abs(o.d - g.d)).toBeGreaterThan(6);
+    }
+  });
+  it('a skier on the racing line through every gate hits nothing', () => {
+    for (let d = 0; d < c.length; d += 0.5) expect(hitObstacle(c, d, d + 0.5, c.lineX(d), 0)).toBeNull();
+  });
+  it('the first stretch is free for the start', () => {
+    expect(c.obstacles.filter((o) => o.d < 60 && Math.abs(o.x - centreX(o.d)) < HALF_W)).toEqual([]);
+  });
+});
+
+describe('terrain', () => {
+  const c = generateCourse(1);
+  it('the slope descends and banks rise beside the piste', () => {
+    expect(baseY(200, centreX(200))).toBeLessThan(baseY(100, centreX(100)));
+    expect(baseY(100, centreX(100)) - baseY(600, centreX(600))).toBeCloseTo(SLOPE * 500, -1);
+    expect(baseY(300, centreX(300) + 60)).toBeGreaterThan(baseY(300, centreX(300)) + 5);
+    expect(baseY(300, centreX(300) + HALF_W - 1)).toBeCloseTo(baseY(300, centreX(300)), 6);
+  });
+  it('the centre line starts straight and meanders within reason', () => {
+    expect(centreX(0)).toBe(0); expect(centreX(20)).toBe(0);
+    for (let d = 0; d < 1500; d += 7) expect(Math.abs(centreX(d))).toBeLessThan(10);
+  });
+  it('ramps rise to their lip and stop; plain snow is flat', () => {
+    const p = c.ramps[0];
+    expect(featureHeight(c, p.d + p.len * 0.5, p.x)).toBeCloseTo(p.h / 2, 5);
+    expect(featureHeight(c, p.d + p.len - 0.01, p.x)).toBeCloseTo(p.h, 1);
+    expect(featureHeight(c, p.d + p.len + 0.2, p.x)).toBe(0);
+    expect(featureHeight(c, p.d + 3, p.x + p.w)).toBe(0);
+    expect(rampAt(c, p.d + 3, p.x)).toBe(p); expect(rampAt(c, p.d - 20, p.x)).toBeNull();
+    expect(featureHeight(c, 30, 0)).toBe(0);
+  });
+  it('moguls are bumps', () => {
+    const m = c.moguls[3];
+    expect(featureHeight(c, m.d, m.x)).toBeGreaterThanOrEqual(m.h - 1e-9);
+    expect(featureHeight(c, m.d, m.x)).toBeLessThan(1.2);
+  });
+});
+
+describe('lookups', () => {
+  const c = generateCourse(1);
+  it('nextGate / nextRamp look ahead', () => {
+    expect(nextGate(c, 0)).toBe(c.gates[0]);
+    expect(nextGate(c, c.gates[0].d + 0.1)).toBe(c.gates[1]);
+    expect(nextGate(c, c.length)).toBeNull();
+    expect(nextRamp(c, 0)).toBe(c.ramps[0]);
+    expect(nextRamp(c, c.length)).toBeNull();
+  });
+  it('hitObstacle finds a tree in the way, and clears it with enough air', () => {
+    const o = c.obstacles.find((q) => q.kind === 'rock' && Math.abs(q.x - centreX(q.d)) < HALF_W);
+    expect(hitObstacle(c, o.d - 0.3, o.d + 0.1, o.x, 0)).toBe(o);
+    expect(hitObstacle(c, o.d - 0.3, o.d + 0.1, o.x, o.tall + 0.1)).toBeNull();
+    expect(hitObstacle(c, o.d - 0.3, o.d + 0.1, o.x + o.r + 0.2, 0)).not.toBe(o);
+  });
+  it('the forest edge can be hit', () => {
+    expect(c.obstacles.some((o) => Math.abs(o.x - centreX(o.d)) > HALF_W && Math.abs(o.x - centreX(o.d)) < EDGE + 2)).toBe(true);
+  });
+});
