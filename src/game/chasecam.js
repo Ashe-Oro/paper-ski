@@ -10,16 +10,20 @@ export const CAM = {
   hz: 1.05, zeta: 0.62,               // the sway spring (a little overshoot = the wiggle)
   yaw: 0.2, roll: 0.085,              // of the heading: looks into the turn, banks with it (a few degrees)
   // big air: on the snow the camera climbs a ramp with the skier; at the launch its height hangs back (the skier
-  // shoots up the frame), then it follows from just above the skis and tips up a few degrees: the skier flies in the
-  // upper middle of the frame against the mountains and the sky. On the way down it is slow to drop (the landing
-  // comes up to meet them), and the touchdown knocks it down for a tenth of a second.
-  groundRise: 0.85,                   // share of the ramp / mogul height under the skier the camera climbs on the snow
+  // shoots up the frame), then it follows from a little above the skis and tips up a few degrees. It no longer pulls
+  // IN on the skier (round 4 flew 4.6 m behind: the skier filled the middle of the frame and hid the landing): it
+  // holds its distance, about 2 m further back than that, so the skier flies in the upper middle of the frame about a
+  // fifth of its height tall, and the piste, the racing line and the next gate are in plain view underneath: you can
+  // see where you will land. On the way down it is slow to drop (the landing comes up to meet them), and the touchdown
+  // knocks it down for a tenth of a second.
+  groundRise: 0.9,                    // share of the ramp / mogul height under the skier the camera climbs on the snow
+  climb: [12, 26],                    // how fast it climbs (1/s): over a mogul, up the face of a ramp
   launchHold: 0.35,                   // seconds after a launch the camera's height stays where it was
-  airClear: 1.1,                      // in the air the camera never comes closer than this above the skis (the contract asks 0.8)
+  airClear: 1.3,                      // in the air the camera never comes closer than this above the skis (the contract asks 0.8)
   airTop: 3.4,                        // nor, in big air, further above them than this: coming down, the skier stays clear of the gauge at the foot of the frame
-  airFrom: 1.0, airFull: 3.2,         // metres of air where the tip-up starts and where it is all there
-  airLook: 2.6,                       // metres the look target lifts in big air: about 5 degrees of pitch
-  airBehind: 0.35, airBehindMax: 2.2, // pulls IN on big air (never back): the skier stays big in the frame
+  airFrom: 1.2, airFull: 3.2,         // metres of air where the pull-back and the tip-up start and where they are all there
+  airLook: 2.0,                       // metres the look target lifts in big air: about 5 degrees of pitch
+  airBack: 0.3, airSpeedShare: 0.35,  // big air: a touch further back than the base distance, and most of the speed's share of it goes (the turbo lens is wide open up there)
   dip: 11, dipHz: 3.1, dipZeta: 0.55, dipMax: 0.7,   // the landing: a downward kick (m/s per unit of power), sprung back
   lookAhead: 14, crashLookAhead: 3.5,
   crashBehind: 7.4, crashRise: 2.1, crashSide: 2.7,   // a crash: swing out to one side and up, look down on the tumble
@@ -57,8 +61,8 @@ export function stepChaseCam(c, skier, dt) {
   // on a crash the camera holds its place for a moment (the skier tumbles on ahead), then eases back in
   c.crashK += ((skier.crashed ? 1 : 0) - c.crashK) * (1 - Math.exp(-dt * (skier.crashed ? 5 : 1.6)));
   const air = skier.air || 0, ground = skier.ground || 0, lift = air + ground, flying = air > 0.05;
-  // (in big air the speed's share of the distance mostly goes: even with the turbo lens wide open the skier stays big)
-  const behindT = CAM.behind + skier.speed * CAM.behindSpeed * (1 - 0.65 * c.airK) + (CAM.crashBehind - CAM.behind) * c.crashK - Math.min(CAM.airBehindMax, air * CAM.airBehind) * (1 - c.crashK);
+  // (big air: back airBack metres, so the skier is about a fifth of the frame tall and the landing shows under them)
+  const behindT = CAM.behind + skier.speed * CAM.behindSpeed * (1 - (1 - CAM.airSpeedShare) * c.airK) + (CAM.crashBehind - CAM.behind) * c.crashK + CAM.airBack * c.airK * (1 - c.crashK);
   c.behind += (behindT - c.behind) * (1 - Math.exp(-dt * (skier.crashed ? 1.3 : 3.5)));
   c.behind = clamp(c.behind, 4.5, 16);
   // height: `need` is the rise that keeps the lens airClear above the skis. On the snow the camera climbs most of a
@@ -67,7 +71,10 @@ export function stepChaseCam(c, skier, dt) {
   const need = Math.max(0, lift - (CAM.height - CAM.airClear));
   const riseT = (flying ? need : Math.max(ground * CAM.groundRise, need)) + CAM.crashRise * c.crashK;
   const hold = flying && c.airT < CAM.launchHold && !skier.crashed;
-  c.rise += (riseT - c.rise) * (1 - Math.exp(-dt * (hold ? 0.3 : riseT > c.rise ? (flying ? 8 : 12) : flying ? 2.4 : 5)));
+  // (up the face of a ramp it rides close behind the skis, about a thirtieth of a second behind: at the lip the skier stands
+  // where they do on the snow, so the launch shoots them up the frame; over a mogul's half metre it stays soft)
+  const climb = flying ? 8 : CAM.climb[0] + (CAM.climb[1] - CAM.climb[0]) * clamp((ground - 1) / 2, 0, 1);
+  c.rise += (riseT - c.rise) * (1 - Math.exp(-dt * (hold ? 0.3 : riseT > c.rise ? climb : flying ? 2.4 : 5)));
   if (c.rise < need) c.rise = need;
   if (flying && !skier.crashed) { const cap = Math.max(need, lift - (CAM.height - CAM.airTop), ground * CAM.groundRise); if (c.rise > cap) c.rise += (cap - c.rise) * (1 - Math.exp(-dt * 16)); }   // eased, never a snap
   // pitch: the look target moves with the camera (the same view, higher), and in big air lifts a little more

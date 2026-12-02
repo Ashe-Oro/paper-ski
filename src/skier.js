@@ -157,22 +157,29 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   const bits = new THREE.InstancedMesh(bitGeo, bitMat, N); bits.frustumCulled = false; bits.count = N; bits.userData.noOcclude = true;
   bits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3).fill(1), 3);
   scene.add(bits);
-  const bit = Array.from({ length: N }, () => ({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), ax: new THREE.Vector3(1, 0, 0), spin: 0, a: 0, s: 1 }));
+  const bit = Array.from({ length: N }, () => ({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), ax: new THREE.Vector3(1, 0, 0), spin: 0, a: 0, s: 1, l: 1 }));
   let bitI = 0;
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO);
-  function emit(pos, { count = 8, colors = ['#ffffff'], speed = [1, 3], up = [1.5, 4], spread = 1, vel = null, size = [0.8, 1.6], rnd = Math.random } = {}) {
+  /** long: [min, max] stretch along the bit (1 = the plain fleck; 3 and up = a splinter). */
+  function emit(pos, { count = 8, colors = ['#ffffff'], speed = [1, 3], up = [1.5, 4], spread = 1, vel = null, size = [0.8, 1.6], long = null, rnd = Math.random } = {}) {
     for (let k = 0; k < count; k++) {
       const b = bit[bitI], i = bitI; bitI = (bitI + 1) % N;
       const a = rnd() * Math.PI * 2, sp = lerp(speed[0], speed[1], rnd());
       b.p.copy(pos); b.v.set(Math.cos(a) * sp * spread, lerp(up[0], up[1], rnd()), Math.sin(a) * sp);
       if (vel) b.v.add(vel);
-      b.ax.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(); b.spin = 4 + rnd() * 9; b.a = rnd() * 6; b.life = 0.9 + rnd() * 0.7; b.s = lerp(size[0], size[1], rnd());
+      b.ax.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(); b.spin = 4 + rnd() * 9; b.a = rnd() * 6; b.life = 0.9 + rnd() * 0.7; b.s = lerp(size[0], size[1], rnd()); b.l = long ? lerp(long[0], long[1], rnd()) : 1;
       bits.setColorAt(i, _c.set(colors[Math.floor(rnd() * colors.length)]));
     }
     bits.instanceColor.needsUpdate = true;
   }
-  function updateBits(dt, groundAt) {
+  // A bit of paper is never a giant shard across the lens: nothing is drawn within BIT_NEAR metres of the camera, and
+  // further out a fleck never looks bigger than BIT_VIEW of its distance (about 40 px at 720p), however big it was cut.
+  // A splinter (long > 1) may be longer: its cap grows with the square root of its stretch (about 85 px at most).
+  const BIT_NEAR = 2.6, BIT_VIEW = 0.42, BIT_SPAN = 0.2, BIT_LEN = 0.16;
+  const bitStat = { live: 0, nearest: 99, biggest: 0 };
+  function updateBits(dt, groundAt, cam = null) {
+    bitStat.live = 0; bitStat.nearest = 99; bitStat.biggest = 0;
     for (let i = 0; i < N; i++) {
       const b = bit[i];
       if (b.life <= 0) continue;
@@ -181,7 +188,11 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       const gy = groundAt(b.p.x, -b.p.z) + 0.03;
       if (b.p.y < gy) { b.p.y = gy; b.v.set(0, 0, 0); b.spin = 0; }
       if (b.life <= 0) { bits.setMatrixAt(i, ZERO); continue; }
-      _q.setFromAxisAngle(b.ax, b.a); _s.setScalar(b.s);
+      const dist = cam ? b.p.distanceTo(cam) : 99;
+      if (dist < BIT_NEAR) { bits.setMatrixAt(i, ZERO); continue; }
+      const sc = Math.min(b.s, (dist * BIT_VIEW) / Math.sqrt(Math.max(1, b.l)));
+      bitStat.live++; bitStat.nearest = Math.min(bitStat.nearest, dist); bitStat.biggest = Math.max(bitStat.biggest, (sc * Math.max(BIT_SPAN, BIT_LEN * b.l)) / dist);
+      _q.setFromAxisAngle(b.ax, b.a); _s.set(sc, sc, sc * b.l);
       bits.setMatrixAt(i, _m.compose(b.p, _q, _s));
     }
     bits.instanceMatrix.needsUpdate = true;
@@ -255,7 +266,8 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   /** How far out the ground ring of a landing reaches (metres): a hop ~3, the biggest slam ~9. The check script reads it. */
   const ringReach = (power) => 1.6 + Math.min(2.5, power) * 3.0;
   const _de = new THREE.Euler(0, 0, 0, 'XYZ');   // turned to point outward first, then laid back on the slope
-  function updateRings(dt, groundAt) {
+  const RING_NEAR = 3.6, RING_FULL = 9, RING_STAND = [5, 10], _rp = new THREE.Vector3();   // a shard of the landing ring is never stood up this close to the lens, and is full size only from RING_FULL metres out
+  function updateRings(dt, groundAt, cam = null) {
     for (const r of rings) {
       if (!r.live) { continue; }
       r.t += dt;
@@ -276,7 +288,18 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       const rad = 0.7 + (1 - Math.exp(-u * 3.2)) * (1.6 + r.power * 2.1), up = Math.sin(Math.PI * Math.min(1, u * 1.08)) ** 0.8 * (0.95 + 0.25 * r.power);
       for (const p of r.parts) {
         const stagger = Math.max(0, Math.min(1, up * (0.85 + (p.i % 4) * 0.07)));
-        p.pivot.position.set(0, 0, -rad * (0.9 + (p.i % 3) * 0.1)); p.pivot.rotation.x = -Math.PI / 2 + stagger * 1.15;   // lying flat, pointing out; lifts toward upright
+        p.pivot.position.set(0, 0, -rad * (0.9 + (p.i % 3) * 0.1));
+        // the skier races on through the ring and the lens follows, so the pieces it passes beside are never stood up
+        // near the lens: inside RING_STAND metres they stay lying on the snow (flat shards racing out, not spikes
+        // across the foot of the frame), and nearer than RING_NEAR they are not drawn at all
+        let stand = 1;
+        if (cam) {
+          if (p.i === 0) r.g.updateMatrixWorld(true); else p.yawG.updateMatrixWorld(true);
+          const dist = p.pivot.getWorldPosition(_rp).distanceTo(cam);
+          p.pivot.visible = dist > RING_NEAR; p.pivot.scale.setScalar(Math.min(1, Math.max(0.2, (dist - 2.4) / (RING_FULL - 2.4))));
+          stand = Math.min(1, Math.max(0, (dist - RING_STAND[0]) / (RING_STAND[1] - RING_STAND[0])));
+        }
+        p.pivot.rotation.x = -Math.PI / 2 + stagger * 1.15 * stand;   // lying flat, pointing out; lifts toward upright
       }
     }
   }
@@ -287,7 +310,7 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   let sprayT = 0;
 
   /** s: the physics skier; y: world height of the snow under the skis (ramps and moguls included). */
-  function update(dt, time, s, y, phase, groundAt, rnd = Math.random) {
+  function update(dt, time, s, y, phase, groundAt, rnd = Math.random, cam = null) {
     const k = (rate) => 1 - Math.exp(-dt * rate);
     const crashed = s.crashT > 0, idle = phase === 'title' || phase === 'countdown';
     pose.tuck += ((s.tuck && !s.airborne ? 1 : 0) - pose.tuck) * k(9);
@@ -388,8 +411,8 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     if (grounded && s.speed > 1.5) {
       if (!trackDown || Math.abs(s.d - lastTrD) > 0.42 || Math.abs(s.x - lastTrX) > 0.3) { lastTrD = s.d; lastTrX = s.x; trackDown = true; trail(s.x, s.d, s.heading, 1 + pose.carve * 1.7 + pose.brake * 1.3, groundAt, s.ground); }
     } else if (trackDown) liftTracks();
-    updateRings(dt, groundAt);
-    updateBits(dt, groundAt);
+    updateRings(dt, groundAt, cam);
+    updateBits(dt, groundAt, cam);
   }
   function reset() {
     for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
@@ -403,5 +426,7 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   /** Where the top of the helmet and the skis are in the world (the checks measure the skier's place and size in the frame). */
   const headTop = (out) => { head.updateWorldMatrix(true, false); return out.set(0, 0.24, 0).applyMatrix4(head.matrixWorld); };
   const feet = (out) => out.copy(worldPos);
-  return { root, update, emit, shock, ringReach, edgeKick, liftTracks, reset, worldPos, pose, headTop, feet };
+  /** The paper bits in the air on the last frame: how many, the nearest to the lens (m), the biggest as seen (radians). */
+  const bitStats = () => ({ ...bitStat, near: BIT_NEAR, view: BIT_VIEW * BIT_SPAN });   // view: the cap for a plain fleck
+  return { root, update, emit, shock, ringReach, edgeKick, liftTracks, reset, worldPos, pose, headTop, feet, bitStats };
 }

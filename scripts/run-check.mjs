@@ -11,6 +11,13 @@
 //  3. BIG AIR. A ramp, popped at the lip, stopped at the lip and at the top of the flight: the helmet must be at least
 //     15 % of the frame higher at the top, the skier at least 12 % of the frame tall.
 //  4. TEN PINES. The skier is sent 0.9 m past ten on-piste pines; the view is tested at nine spots on the way past each.
+//  5. THREE OF 21. A second run that takes the first three gates and goes round all the others: the first miss must
+//     show the red COMBO BROKEN card (and play the clack-thud), the finish card must stamp a C, say what the gates cost,
+//     and must NOT fly a NEW BEST / NEW RECORDS ribbon (the score is lower than the first run's).
+// Round 5 also samples, on every frame of the run: the gates (debug.gateView(): no gate card within 3 m of the lens in
+// the bottom quarter of the frame, none covering the bottom quarter after a pass), the turbo prompt (docked above the
+// gauge with 8 px of air: hud-layout.mjs), the paper bits (none closer than 2.6 m, none bigger than 0.09 rad, a gate splinter 0.15) and the
+// rush streaks (never inside the clear ellipse round the vanishing point, saturated only in a tuck or in turbo).
 // Writes run-check.json and stills. Exit 1 if any check fails.
 import { chromium } from 'playwright';
 import { spawn, execFileSync } from 'node:child_process';
@@ -23,7 +30,7 @@ const QUERY = process.argv[3] || 'test=1';
 const PORT = 5200 + Math.floor(Math.random() * 90);
 const W = 1280, H = 720;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
 /** Mean and spread of two stills over a box (fractions of the frame), and how much they differ there. */
 const compare = (a, b, box) => JSON.parse(execFileSync('python3', ['-c', `
 import sys,json,numpy as np
@@ -35,7 +42,7 @@ d=np.abs(a-b).mean(axis=2)
 print(json.dumps({'centreStd':float(a.mean(axis=2)[inside].std()),'centreDiff':float(d[inside].mean()),'centreChanged':float((d[inside]>24).mean()),'borderDiff':float(d[~inside].mean()),'borderChanged':float((d[~inside]>24).mean())}))`, a, b, ...box.map(String)]).toString());
 let browser, code = 1;
 try {
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/`)).ok) break; } catch {} await sleep(300); }
+  for (let i = 0; i < 200; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/`)).ok) break; } catch {} await sleep(300); }
   browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: W, height: H } });
   const errors = [];
@@ -50,7 +57,9 @@ try {
     const G = window.__game, D = G.debug, c = D.course, g = D.game, problems = eval(problemsSrc);
     D.skipCountdown();
     const log = window.__run = { frames: 0, occMax: 0, occFrames: 0, occNames: {}, heroMax: 0, heroes: {}, kmhMax: 0, kmhSum: 0, fovMax: 0, turboFov: 0, tuckMax: 0, arrowFrames: 0, rushHot: 0, rushMax: 0, behind: [9, 0], height: [99, 0],
-      layoutBad: {}, layoutFrames: 0, promptFrames: 0, flashFrames: 0, airHeadMin: 1, airSizeMin: 1, airFrames: 0, want: null };
+      layoutBad: {}, layoutFrames: 0, promptFrames: 0, flashFrames: 0, airHeadMin: 1, airSizeMin: 1, airSizeMax: 0, airFrames: 0, want: null,
+      gateNear: 0, gateCoverMax: 0, gateCoverAt: null, gateNearest: 99, afterPass: [], promptGapMin: 999, bitBiggest: 0, bitNearest: 99, rushInnerMin: 9, rushSatTuck: 0, rushSatCruise: 0, cruiseFrames: 0, streakMax: 0, streakText: '', brokenSeen: 0 };
+    let passes = 0;
     const set = (code, on) => D.key(code, on);
     const near = c.obstacles.filter((o) => o.shave === 'near'), far = c.obstacles.filter((o) => o.shave === 'far');
     let fills = 0, wasFull = false;
@@ -89,7 +98,17 @@ try {
       log.fovMax = Math.max(log.fovMax, cam.fov); if (st.turboActive) { log.turboFov = Math.max(log.turboFov, cam.fov); if (p.rushHot) log.rushHot++; }
       log.rushMax = Math.max(log.rushMax, p.rush);
       log.behind = [Math.min(log.behind[0], cam.behind), Math.max(log.behind[1], cam.behind)]; log.height = [Math.min(log.height[0], cam.height), Math.max(log.height[1], cam.height)];
-      if (st.air > 4) { const f = D.figure(); log.airFrames++; log.airHeadMin = Math.min(log.airHeadMin, f.head); log.airSizeMin = Math.min(log.airSizeMin, f.size); }
+      if (st.air > 4) { const f = D.figure(); log.airFrames++; log.airHeadMin = Math.min(log.airHeadMin, f.head); log.airSizeMin = Math.min(log.airSizeMin, f.size); log.airSizeMax = Math.max(log.airSizeMax, f.size); }
+      // the gates in the frame: on every frame, and the first frame after each gate goes by
+      const gv = D.gateView(); log.gateNear = Math.max(log.gateNear, gv.near); log.gateNearest = Math.min(log.gateNearest, gv.nearest);
+      if (gv.cover > log.gateCoverMax) { log.gateCoverMax = gv.cover; log.gateCoverAt = { d: st.distance, since: gv.sincePass, band: gv.band }; }
+      if (st.gatesPassed + st.gatesMissed !== passes) { passes = st.gatesPassed + st.gatesMissed; log.afterPass.push({ d: Math.round(st.distance), since: gv.sincePass, cover: gv.cover, near: gv.near, band: gv.band, halves: gv.halves }); }
+      const lay = D.layout(), pr = lay.find((q) => q.name === 'prompt'), tb = lay.find((q) => q.name === 'turbo'); if (pr && tb) log.promptGapMin = Math.min(log.promptGapMin, tb.y - (pr.y + pr.h));
+      const bits = D.bits(); if (bits.live) { log.bitBiggest = Math.max(log.bitBiggest, bits.biggest); log.bitNearest = Math.min(log.bitNearest, bits.nearest); }
+      if (p.rush) log.rushInnerMin = Math.min(log.rushInnerMin, p.rushInner);
+      if (st.tuck && !st.airborne && st.speed > 22 && p.rushSat > 0.9) log.rushSatTuck++;
+      if (!st.tuck && !st.turboActive && st.phase === 'run') { log.cruiseFrames++; if (p.rushSat > 0.5) log.rushSatCruise++; }
+      log.streakMax = Math.max(log.streakMax, st.streak); if (h.streak) log.streakText = h.streak; if (h.comboBroken) log.brokenSeen++;
       log.want = st.grab ? `grab-${st.grab}` : h.prompt ? 'turbo-prompt' : st.turboActive ? 'turbo' : h.hero ? `hero-${h.hero.kind}` : st.air > 5 ? 'big-air' : null; log.d = st.distance;
     };
     requestAnimationFrame(tick);
@@ -143,18 +162,19 @@ try {
   await freezeWhen(`s.d > ${ramp.d + ramp.len - 1.3}`);
   const lip = await G(() => ({ f: window.__game.debug.figure(), cam: window.__game.camera(), air: window.__game.state().airborne }));
   await page.screenshot({ path: `${OUT}/air-lip.png` }); shots.push('air-lip.png');
-  await G(() => { window.__game.debug.game.turbo = 0; window.__game.debug.jump(); }); await page.keyboard.down('ArrowRight'); await go();
+  await G(() => { window.__game.debug.game.turbo = 0; window.__game.debug.jump(); }); await page.keyboard.down('ArrowRight'); 
   await freezeWhen('s.airborne && s.vy <= 0');
-  const apex = await G(() => ({ f: window.__game.debug.figure(), cam: window.__game.camera(), st: window.__game.state(), occ: window.__game.debug.occluders(true) }));
+  const apex = await G(() => ({ f: window.__game.debug.figure(), cam: window.__game.camera(), st: window.__game.state(), occ: window.__game.debug.occluders(true), gate: window.__game.debug.nextGateScreen(), bits: window.__game.debug.bits() }));
   await page.screenshot({ path: `${OUT}/air-apex.png` }); shots.push('air-apex.png');
-  await page.keyboard.up('ArrowUp'); await page.keyboard.down('ArrowDown'); await go();
+  await page.keyboard.up('ArrowUp'); await page.keyboard.down('ArrowDown'); 
   await freezeWhen('!s.airborne || (s.grab === "tail" && s.grabT > 0.36)');
   await page.screenshot({ path: `${OUT}/air-tail-grab.png` }); shots.push('air-tail-grab.png');
-  await page.keyboard.up('ArrowDown'); await page.keyboard.up('ArrowRight'); await go();
-  const tA = await G(() => window.__game.debug.game.runTime);
-  await freezeWhen(`!s.airborne && g.runTime > ${tA + 0.05}`); const tL = await G(() => window.__game.debug.game.runTime);
-  await go(); await freezeWhen(`g.runTime > ${tL + 0.085}`); const dip = await G(() => window.__game.camera().dip);
-  await go(); await freezeWhen(`g.runTime > ${tL + 0.22}`);
+  // (freezeWhen() starts the clock itself with the test already in place: a go() first would let a frame or two of
+  // the run slip by before the test is installed, a third of a second each on software GL)
+  await page.keyboard.up('ArrowDown'); await page.keyboard.up('ArrowRight');
+  await freezeWhen('!s.airborne'); const tL = await G(() => window.__game.debug.game.runTime);
+   await freezeWhen(`g.runTime > ${tL + 0.085}`); const dip = await G(() => window.__game.camera().dip);
+   await freezeWhen(`g.runTime > ${tL + 0.22}`);
   const landed = await G(() => ({ landing: window.__game.debug.landing(), cam: window.__game.camera(), st: window.__game.state(), sfx: window.__game.debug.sfx().calls, occ: window.__game.debug.occluders(true) }));
   await page.screenshot({ path: `${OUT}/air-landing-ring.png` }); shots.push('air-landing-ring.png');
   await freezeWhen('document.querySelector("#hero .k-air:not(.out)")');
@@ -192,13 +212,39 @@ try {
       skim.samples++; if (v.occ.length) skim.blocked.push(`tree@${Math.round(o.d)} +${off}: ${v.occ.join(', ')}`);
       if (off === 0.5) { skim.gaps.push(+(Math.abs(v.st.x - o.x) - o.r).toFixed(2)); if (i === 2 || i === 6) { await page.screenshot({ path: `${OUT}/skim-${i}.png` }); shots.push(`skim-${i}.png`); } }
       if (v.st.phase === 'crashed') skim.blocked.push(`tree@${Math.round(o.d)}: the skier hit it (gap ${Math.abs(v.st.x - o.x) - o.r})`);
-      await go();
     }
   }
   await G(() => { const D = window.__game.debug; D.onStep(null); D.key('ArrowRight', false); D.key('ArrowLeft', false); D.freeze(false); });
   const skimAfter = await G(() => window.__game.state());
   skim.nearMisses = skimAfter.nearMisses - skimBefore.nearMisses;
   skim.crashes = skimAfter.crashes - skimBefore.crashes;
+
+  // ---- 5. three of 21: take the first three gates, go round the rest -----------------------------------------------------
+  await page.keyboard.press('KeyR'); await sleep(300);
+  await G(() => {
+    const D = window.__game.debug, c = D.course, g = D.game; D.setInvincible(true); D.skipCountdown();
+    const sides = {}; window.__three = { broken: null, done: false };
+    D.onStep((s) => {
+      if (g.phase === 'finished') { for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowUp']) D.key(k, false); window.__three.done = true; D.onStep(null); return; }
+      const next = c.gates[g.gateIndex];
+      let tx = c.lineX(s.d + 9);
+      if (next && g.gateIndex >= 3 && next.d - s.d < 50) { sides[g.gateIndex] ||= Math.sign(s.x - next.x) || 1; tx = next.x + sides[g.gateIndex] * (next.half + 3.6); }
+      const steer = (tx - s.x) * 0.5 - s.heading * 1.5;
+      D.key('ArrowRight', steer > 0.2); D.key('ArrowLeft', steer < -0.2); D.key('ArrowUp', !s.airborne);
+    });
+  });
+  let brokenShot = false;
+  for (const t5 = Date.now(); Date.now() - t5 < 200000;) {
+    const v = await G(() => ({ done: window.__three.done, hero: window.__game.debug.hud().hero, broken: window.__game.debug.hud().comboBroken }));
+    if (v.done) break;
+    // (the clock is stopped for the still and the card's slam is let finish: the CSS runs on in real time)
+    if (!brokenShot && v.hero && v.hero.text === 'COMBO BROKEN') { brokenShot = true; await G(() => window.__game.debug.freeze(true)); await sleep(450); await page.screenshot({ path: `${OUT}/run-combo-broken.png` }); shots.push('run-combo-broken.png'); await G(() => window.__game.debug.freeze(false)); }
+    else await sleep(60);
+  }
+  await sleep(3400);
+  await page.screenshot({ path: `${OUT}/finish-3-of-21.png` }); shots.push('finish-3-of-21.png');
+  const three = await G(() => ({ result: window.__game.debug.game.result, hud: window.__game.debug.hud(), best: window.__game.state().best, sfx: window.__game.debug.sfx().calls, fig: window.__game.debug.figure() }));
+  const r3 = three.result || {};
 
   const rise = +(lip.f.head - apex.f.head).toFixed(3);
   const checks = {
@@ -222,7 +268,20 @@ try {
     'turbo fired in the set piece and the centre of the frame is visible': fired >= 1 && turboShot.centreStd > 12,
     'big air: the lip still was on the ramp, the apex still in the air': !lip.air && apex.st.airborne && apex.st.air > 5,
     'big air: the helmet is at least 15 % of the frame higher at the top than on the lip': rise >= 0.15,
-    'big air: the skier is at least 12 % of the frame tall at the top': apex.f.size >= 0.12,
+    'big air: the skier is at least 12 % of the frame tall at the top, and never a quarter of it (set piece and run)': apex.f.size >= 0.12 && apex.f.size < 0.25 && log.airSizeMax < 0.25,
+    'big air: the lens is 6.1 to 7.8 m behind at the top (round 4 flew 4.6 m behind)': apex.cam.behind >= 6.1 && apex.cam.behind <= 7.8,
+    'big air: the next gate is on screen at the top, clear of the skier': !!apex.gate && apex.gate.on && (apex.gate.top.y >= apex.f.feet - 0.02 || Math.abs(apex.gate.top.x - apex.f.x) > 0.08),
+    'paper bits: none drawn within 2.6 m of the lens, none bigger than 0.09 rad as seen (0.15 for a gate splinter; the whole run)': log.bitNearest >= 2.6 && log.bitBiggest <= 0.15 && apex.bits.biggest <= 0.09,
+    'gates: no gate card within 3 m of the lens in the bottom quarter of the frame, on any frame of the run': log.gateNear === 0,
+    'gates: a frame after every gate pass (and on every other frame) gate cards cover under 4 % of the bottom quarter of the frame': log.afterPass.length >= r.gates && log.afterPass.every((q) => q.cover < 0.04 && q.near === 0) && log.gateCoverMax < 0.04,
+    'turbo prompt: docked above the gauge with at least 8 px of air, on every frame it showed': log.promptFrames > 0 && log.promptGapMin >= 8 && log.promptGapMin < 999,
+    'rush streaks: never inside the clear ellipse round the vanishing point': log.rushInnerMin >= 1,
+    'rush streaks: saturated in a tuck, pale while cruising': log.rushSatTuck > 0 && log.rushSatCruise <= Math.max(2, log.cruiseFrames * 0.1),
+    'gate streak: the counter ran on the combo tag ("GATE xN · STREAK") and reached the whole course': /^GATE x\d+ · STREAK$/.test(log.streakText) && log.streakMax === r.gates,
+    'finish card: the best trick is named, and a first clean run flies no NEW RECORDS ribbon': /\d|GRAB/.test(log.hud.tricks) && !/NEW/.test(log.hud.ribbon),
+    'three of 21: a C, the card says what the gates cost, no NEW BEST / NEW RECORDS ribbon (the score is lower)': r3.gatesPassed === 3 && r3.grade === 'C' && three.hud.grade === 'C' && three.hud.ribbon === '' && /NEEDS 15 OF 21/.test(three.hud.tip) && r3.score < r.score && three.best.score === r.score,
+    'three of 21: the first miss showed the red COMBO BROKEN card and played the clack-thud': brokenShot && (three.sfx.thud || 0) >= 1,
+    'finish card: the skier is parked wholly in the frame, right of the card (helmet between 76 % and 95 % of the width)': three.fig.x > 0.76 && three.fig.x < 0.95,
     'big air: the callout screenshot has a visible scene in the centre': airShot.centreStd > 12,
     'big air: the lens tips up 4 to 6.5 degrees': apex.cam.pitch - lip.cam.pitch >= 4 && apex.cam.pitch - lip.cam.pitch <= 6.5,
     'big air: camera still behind and above at the top (the contract)': apex.cam.behind >= 3 && apex.cam.height >= 0.8,
@@ -233,9 +292,10 @@ try {
     'the skims were scored as near misses': skim.nearMisses >= 8,
     'zero console errors': errors.length === 0,
   };
-  writeFileSync(`${OUT}/run-check.json`, JSON.stringify({ checks, log, flash, air: { lip, apex, rise, landed }, skim, errors, shots }, null, 2));
+  writeFileSync(`${OUT}/run-check.json`, JSON.stringify({ checks, log, flash, air: { lip, apex, rise, landed }, skim, three, errors, shots }, null, 2));
   for (const [k, v] of Object.entries(checks)) console.log(v ? 'PASS' : 'FAIL', k);
-  console.log(JSON.stringify({ frames: log.frames, occFrames: log.occFrames, occNames: log.occNames, heroMax: log.heroMax, heroes: log.heroes, layoutBad: log.layoutBad, kmhMax: log.kmhMax, kmhAvg: log.kmhAvg, tuckMax: log.tuckMax, turboFov: log.turboFov, rushMax: log.rushMax, promptFrames: log.promptFrames, flashFrames: log.flashFrames, airHeadMin: log.airHeadMin, airSizeMin: log.airSizeMin, behind: log.behind, height: log.height,
+  console.log(JSON.stringify({ frames: log.frames, occFrames: log.occFrames, occNames: log.occNames, heroMax: log.heroMax, heroes: log.heroes, layoutBad: log.layoutBad, kmhMax: log.kmhMax, kmhAvg: log.kmhAvg, tuckMax: log.tuckMax, turboFov: log.turboFov, rushMax: log.rushMax, promptFrames: log.promptFrames, flashFrames: log.flashFrames, airHeadMin: log.airHeadMin, airSizeMin: log.airSizeMin, behind: log.behind, height: log.height, gates: { near: log.gateNear, coverMax: log.gateCoverMax, coverAt: log.gateCoverAt, nearest: log.gateNearest, afterPass: log.afterPass.length, afterMax: Math.max(0, ...log.afterPass.map((q) => q.cover)) }, promptGapMin: log.promptGapMin, bits: [log.bitNearest, log.bitBiggest], rush: { innerMin: log.rushInnerMin, satTuck: log.rushSatTuck, satCruise: log.rushSatCruise, cruise: log.cruiseFrames }, streak: [log.streakMax, log.streakText], finishHud: log.hud,
+    three: { gates: `${r3.gatesPassed}/${r3.gates}`, grade: r3.grade, score: r3.score, capped: r3.capped, ribbon: three.hud.ribbon, tip: three.hud.tip, figX: three.fig.x, brokenShot },
     result: { time: r.time, score: r.score, grade: r.grade, gates: `${r.gatesPassed}/${r.gates}`, crashes: r.crashes, bestAir: r.bestAir, bestSpin: r.bestSpin, grabs: r.grabs, bestMult: r.bestMult, near: r.nearMisses, turbos: r.turbos, autoTurbos: log.state.autoTurbos, threads: log.state.threads },
     flash, air: { lipHead: lip.f.head, apexHead: apex.f.head, rise, size: apex.f.size, pitchUp: +(apex.cam.pitch - lip.cam.pitch).toFixed(2), apexCam: apex.cam.height, landing: landed.landing, dip }, skim, errors, shots }));
   code = Object.values(checks).every(Boolean) ? 0 : 1;

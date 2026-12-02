@@ -1,8 +1,8 @@
 // Paper Ski: the paper-card HUD (DOM). Time, speed, gates, score; the title card, countdown flash cards, toasts and the
 // finish sheet. Crisp offset shadows only (no blur anywhere, as the brief demands).
-import { formatTime, RULES } from './game/game.js';
+import { formatTime, RULES, gatesFor } from './game/game.js';
 import { kmh, PHYS } from './game/physics.js';
-import { HERO, CHIP, createHeroQueue } from './callouts.js';
+import { HERO, CHIP, createHeroQueue, streakText } from './callouts.js';
 import { THEMES } from './themes.js';
 
 const ICON = {
@@ -65,12 +65,11 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       <div class="card tag" id="hud-speed">${ICON.speed}<b>0</b><small>km/h</small></div>
       <div class="card tag" id="hud-gates">${ICON.gate}<b>0</b><small>/ 0</small><i class="miss"></i></div>
       <div class="card tag" id="hud-score">${ICON.star}<small>SCORE</small><b>0</b></div>
-      <div class="card tag" id="hud-combo"><small>COMBO</small><b>x1</b></div>
+      <div class="card tag" id="hud-combo"><span class="lab"><i class="streak"></i><small>COMBO</small></span><b>x1</b></div>
       <div id="feed"></div>
     </div>
     <div class="card" id="turbo"><span>TURBO</span><div class="bar"><i></i></div></div>
-    <div id="turbo-prompt"><i class="under"></i><div class="face"><b>▲ TURBO!</b><small>${mobile ? 'TUCK TO FIRE' : 'PRESS UP TO FIRE'}</small><u class="fuse"><i></i></u></div></div>
-    <div id="lowstack"><div id="hint"></div></div>
+    <div id="lowstack"><div id="turbo-prompt"><i class="under"></i><div class="face"><b>▲ TURBO!</b><small>${mobile ? 'TUCK TO FIRE' : 'PRESS UP TO FIRE'}</small><u class="fuse"><i></i></u></div></div><div id="hint"></div></div>
     <div id="hero"></div>
     <div class="card" id="gate-arrow"><b>◀</b><span>GATE</span></div>
     <div id="flash">${burstShards().map((q) => `<i style="clip-path:polygon(${q.pts.map(([x, y]) => `${x.toFixed(1)}% ${y.toFixed(1)}%`).join(',')});background-color:${q.ink};--dx:${q.dx.toFixed(1)}vw;--dy:${q.dy.toFixed(1)}vh"></i>`).join('')}</div>
@@ -104,6 +103,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
         <tr class="total"><td>${ICON.star} SCORE</td><td id="f-score"></td></tr>
         <tr class="best"><td>BEST</td><td id="f-best"></td></tr>
       </table>
+      <p class="tip" id="f-tip"></p>
       <p class="ribbon" id="f-new">NEW BEST!</p>
       <p class="go">${mobile ? 'TAP TO SKI AGAIN' : 'ENTER: SKI AGAIN'}</p>
       <p class="tiny">${mobile ? '<button class="back" id="f-back">◀ CHOOSE A RUN</button>' : 'ESC: CHOOSE ANOTHER RUN'}</p>
@@ -114,6 +114,8 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
   if ($('#f-back')) $('#f-back').addEventListener('pointerdown', (e) => { e.stopPropagation(); if (onBack) onBack(); });
   const time = $('#hud-time b'), speed = $('#hud-speed b'), gates = $('#hud-gates b'), gatesOf = $('#hud-gates small'), miss = $('#hud-gates .miss'), score = $('#hud-score b');
   const title = $('#title'), finish = $('#finish'), count = $('#count'), mute = $('#mute'), gatesTag = $('#hud-gates');
+  const streakEl = $('#hud-combo .streak');
+  let brokenT = 0;
   const combo = $('#hud-combo'), comboB = $('#hud-combo b'), turbo = $('#turbo'), turboBar = $('#turbo i');
   const heroBox = $('#hero'), feed = $('#feed'), hint = $('#hint'), arrow = $('#gate-arrow'), flashEl = $('#flash'), stamp = $('#f-grade');
   const prompt = $('#turbo-prompt'), fuse = $('#turbo-prompt .fuse i'), runsBox = $('#runs');
@@ -151,7 +153,16 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       shownScore += (g.score - shownScore) * Math.min(1, dt * 10); if (Math.abs(g.score - shownScore) < 1) shownScore = g.score;
       if (g.phase !== 'finished') set(score, 's', fmt(shownScore));
       const mult = g.mult, tb = Math.round((s.turboT > 0 ? s.turboT / PHYS.turboTime : g.turbo) * 50) * 2, on = s.turboT > 0, full = g.turbo >= 1 && !on;
-      if (last.mult !== mult) { last.mult = mult; comboB.textContent = `x${mult}`; combo.classList.toggle('show', mult > 1); combo.dataset.mult = String(mult); bump(combo); }
+      if (last.mult !== mult) {
+        // the multiplier fell back to x1 in the run (a missed gate, a crash): the tag goes red and reads BROKEN for a beat
+        const broke = mult === 1 && last.mult > 1 && (g.phase === 'run' || g.phase === 'crashed');
+        last.mult = mult; combo.classList.toggle('show', mult > 1); combo.dataset.mult = String(mult);
+        const run = ++brokenT; combo.classList.toggle('broken', broke); comboB.textContent = broke ? 'BROKEN' : `x${mult}`;
+        if (broke) setTimeout(() => { if (run === brokenT) { combo.classList.remove('broken'); comboB.textContent = `x${last.mult}`; } }, 750);
+        bump(combo);
+      }
+      const streak = combo.classList.contains('broken') ? last.streak || '' : streakText(g.streak);
+      if (last.streak !== streak) { const grew = g.streak > (last.streakN || 0); last.streak = streak; last.streakN = g.streak; streakEl.textContent = streak; if (grew && streak) { streakEl.classList.remove('bump'); void streakEl.offsetWidth; streakEl.classList.add('bump'); } }
       if (last.tb !== tb) { last.tb = tb; turboBar.style.width = `${tb}%`; }
       if (last.on !== on || last.full !== full) { last.on = on; last.full = full; turbo.classList.toggle('on', on); turbo.classList.toggle('full', full); prompt.classList.toggle('show', full); }
       // the fuse on the prompt card: when it runs out the turbo fires by itself
@@ -163,7 +174,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
         title.classList.toggle('show', ph === 'title');
         finish.classList.toggle('show', ph === 'finished');
         if (ph !== 'countdown' && count.textContent !== 'GO') count.innerHTML = '';
-        if (ph === 'countdown' || ph === 'title' || ph === 'finished') { queue.clear(); showHero(null); feed.innerHTML = ''; hint.innerHTML = ''; }
+        if (ph === 'countdown' || ph === 'title' || ph === 'finished') { queue.clear(); showHero(null); feed.innerHTML = ''; hint.innerHTML = ''; brokenT++; combo.classList.remove('broken'); }
         if (ph !== 'finished') {
           // the finish card folds away, and what was stamped on it goes with it (a row or the grade left marked
           // "in" would stay visible, edge-on, across the next run)
@@ -221,33 +232,64 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       };
       add('time', $('#hud-time')); add('speed', $('#hud-speed')); add('gates', gatesTag); add('score', $('#hud-score')); add('combo', combo);
       [...feed.children].forEach((c, i) => add(`chip${i}:${c.textContent}`, c));
-      add('turbo', turbo); add('prompt', prompt.classList.contains('show') ? $('#turbo-prompt .face') : null); add('hint', hint.firstChild);
+      add('turbo', turbo); add('hint', hint.firstChild);
+      if (prompt.classList.contains('show') && getComputedStyle(prompt).visibility !== 'hidden') {   // the whole card: the red face and the yellow sheet under it
+        const a = $('#turbo-prompt .face').getBoundingClientRect(), b = $('#turbo-prompt .under').getBoundingClientRect(), x0 = Math.min(a.left, b.left), y0 = Math.min(a.top, b.top);
+        if (a.width > 2) out.push({ name: 'prompt', x: Math.round(x0 * 10) / 10, y: Math.round(y0 * 10) / 10, w: Math.round((Math.max(a.right, b.right) - x0) * 10) / 10, h: Math.round((Math.max(a.bottom, b.bottom) - y0) * 10) / 10 });
+      }
       if (heroEl) { add(`hero:${heroCard ? heroCard.text : ''}`, heroEl.querySelector('.under')); }
       add('arrow', arrow); add('mute', mute);
       return out;
     },
     /** What is on screen now (the test hook reads this). */
     get state() { return { hero: heroCard ? { kind: heroCard.kind, text: heroCard.text } : null, heroes: heroBox.querySelectorAll('.hero').length, chips: feed.children.length, arrow: last.arrow || '0:red', grade: stamp.dataset.grade || '',
-      flash: flashEl.classList.contains('on'), prompt: prompt.classList.contains('show'), run: runName }; },
+      flash: flashEl.classList.contains('on'), prompt: prompt.classList.contains('show'), run: runName, streak: streakEl.textContent, comboBroken: combo.classList.contains('broken'),
+      ribbon: $('#f-new').style.display === 'none' ? '' : $('#f-new').textContent, tip: $('#f-tip').classList.contains('on') ? $('#f-tip').textContent : '', tricks: $('#f-spin').textContent }; },
+    /**
+     * Where the skier should stand while a card (title, finish) holds the middle of the frame: the middle of the clear
+     * gutter to the right of the card, as a fraction of the half-width of the frame (0 = centre, 1 = the right edge).
+     * 0 when the gutter is too narrow for a skier (a phone held upright): they stay behind the card.
+     */
+    aside() {
+      const sheet = title.classList.contains('show') ? title : finish, W = window.innerWidth || 1;
+      const key = `${sheet.id}:${W}:${window.innerHeight}`;
+      if (last.asideKey !== key) {
+        last.asideKey = key;
+        const edge = W / 2 + sheet.offsetWidth / 2 + (sheet === finish ? stamp.offsetWidth * 0.3 : 0), gutter = W - edge;
+        last.aside = gutter >= Math.max(170, W * 0.14) ? (edge + gutter * 0.46) / (W / 2) - 1 : 0;
+      }
+      return last.aside;
+    },
     finish(res, best) {
       const run = ++finishRun, rows = [...finish.querySelectorAll('tr')], total = $('#f-score');
       $('#f-time').textContent = formatTime(res.time);
-      $('#f-gates').textContent = `${res.gatesPassed} / ${res.gates}`;
+      // gates are the spine of the run: the row says when they held the grade down, and what the next stamp asks for
+      $('#f-gates').innerHTML = `${res.bestStreak >= 2 ? `<small>BEST STREAK x${res.bestStreak}</small>` : ''}${res.gatesPassed} / ${res.gates}`;
+      // (capped = the score had earned a better stamp; short = too few gates for the next stamp up, whatever the score)
+      const order = ['C', 'B', 'A', 'S'], up = order[order.indexOf(res.grade) + 1] || '', want = up ? gatesFor(up, res.gates) : 0, short = !!up && res.gatesPassed < want;
+      $('#f-gates').parentNode.classList.toggle('cap', !!res.capped || short);
+      const tip = $('#f-tip'); tip.classList.toggle('on', short);
+      tip.textContent = short ? (res.capped ? `GATES HELD YOU TO ${res.grade === 'A' ? 'AN' : 'A'} ${res.grade}: ${up} NEEDS ${want} OF ${res.gates}` : `GRADE ${up} NEEDS ${want} OF ${res.gates} GATES`) : '';
       $('#f-air').textContent = `${(res.bestAir || 0).toFixed(1)} s`;
-      $('#f-spin').textContent = [res.bestSpin ? `${res.bestSpin * 360}` : '', res.grabs ? `${res.grabs} GRAB${res.grabs > 1 ? 'S' : ''}` : ''].filter(Boolean).join(' · ') || 'none';
+      // the best single trick of the run by name (1080 MUTE + TAIL GRAB), and how many were landed in all
+      const tricks = (res.spins || 0) + (res.grabs || 0), bestTrick = res.bestTrick || [res.bestSpin ? `${res.bestSpin * 360}` : '', res.grabs ? 'GRAB' : ''].filter(Boolean).join(' ');
+      $('#f-spin').innerHTML = bestTrick ? `${tricks > 1 ? `<small>BEST OF ${tricks}</small>` : ''}${esc(bestTrick)}` : 'none';
       $('#f-combo').textContent = `x${res.bestMult || 1}`;
       $('#f-near').textContent = String(res.nearMisses || 0);
       $('#f-best').textContent = best ? `${best.score.toLocaleString('en-US')} · ${formatTime(best.fastest)}` : '-';
       total.textContent = '0';
       const fresh = $('#f-new');
-      fresh.style.display = res.isBest || res.isFastest ? '' : 'none';
-      fresh.textContent = res.isBest && res.isFastest ? 'NEW RECORDS!' : res.isBest ? 'NEW BEST SCORE!' : 'NEW FASTEST TIME!';
+      // a record is a record only when it beats one: the first run on a course goes on the board without the ribbon
+      // (unless it earned a real grade), and a run the gates held down to a C gets the tip above instead
+      const beat = !res.first && (res.isBest || res.isFastest), firstGood = res.first && !res.capped && res.grade !== 'C';
+      fresh.style.display = beat || firstGood ? '' : 'none';
+      fresh.textContent = firstGood ? 'FIRST RUN ON THE BOARD!' : res.isBest && res.isFastest ? 'NEW RECORDS!' : res.isBest ? 'NEW BEST SCORE!' : 'NEW FASTEST TIME!';
       fresh.classList.remove('in');
       stamp.className = `stamp g-${res.grade}`; stamp.dataset.grade = res.grade; stamp.querySelector('b').textContent = res.grade;
       rows.forEach((r) => r.classList.remove('in'));
       // one row at a time, then the score counts up, then the grade is stamped on with a thump
       const at = (ms, fn) => setTimeout(() => { if (run === finishRun) fn(); }, ms);
-      const T0 = 260, STEP = 105, scoreAt = T0 + (rows.length - 2) * STEP, COUNT = 420;
+      const T0 = 610, STEP = 105, scoreAt = T0 + (rows.length - 2) * STEP, COUNT = 420;
       rows.forEach((r, i) => at(T0 + (i < rows.length - 1 ? i : i + 4.5) * STEP, () => r.classList.add('in')));
       const t0 = performance.now() + scoreAt;
       const tick = () => {

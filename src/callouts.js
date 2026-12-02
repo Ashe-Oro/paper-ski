@@ -15,6 +15,7 @@ export const HERO = {
   combo: { face: '#274f9e', ink: '#ffe14a', under: '#fff8e6', edge: '#10224f', pri: 2 },   // COMBO x3
   crash: { face: '#ffd23f', ink: '#8f1710', under: '#c8362c', edge: '#fff3c4', pri: 9 },   // CRASH! WIPEOUT!
   miss: { face: '#4a2f1f', ink: '#ffd9cf', under: '#c8362c', edge: '#1f120a', pri: 2 },    // MISSED
+  broken: { face: '#a81f18', ink: '#fff3c4', under: '#2a1410', edge: '#5a0e0a', pri: 7 },  // COMBO BROKEN (a missed gate took the multiplier)
 };
 /** Feed chips (the strip under the score card): tab = the coloured end, on a cream or coloured chip. */
 export const CHIP = {
@@ -42,9 +43,17 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export function calloutFor(e) {
   const out = { hero: null, chips: [] };
   if (e.type === 'gate') {
-    if (!e.passed) out.hero = { kind: 'miss', text: 'MISSED!', sub: `+${e.penalty}s` };
-    else if (e.smash) { out.hero = { kind: 'smash', text: 'GATE SMASH!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} SMASH` }); }
-    else out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} GATE` });
+    // a miss that took a multiplier with it is the red COMBO BROKEN card; with nothing to lose it is the small MISSED!
+    if (!e.passed) {
+      if (e.broke > 1) { out.hero = { kind: 'broken', text: 'COMBO BROKEN', sub: `MISSED GATE · +${e.penalty}s` }; out.chips.push({ kind: 'bad', text: `x${e.broke} COMBO LOST` }); }
+      else out.hero = { kind: 'miss', text: 'MISSED!', sub: `+${e.penalty}s` };
+      if (e.streak >= 2) out.chips.push({ kind: 'bad', text: `GATE x${e.streak} STREAK OVER` });
+    } else {
+      // the gate streak rides on every clean gate from the second in a row: +420 GATE x5
+      const streak = e.streak >= 2 ? ` x${e.streak}` : '';
+      if (e.smash) { out.hero = { kind: 'smash', text: 'GATE SMASH!', sub: `+${fmt(e.points)}${e.streak >= 2 ? ` · GATE x${e.streak}` : ''}` }; out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} SMASH${streak}` }); }
+      else out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} GATE${streak}` });
+    }
   } else if (e.type === 'nearmiss') {
     // two shaves in a row (the gap between a pair of pines): THREADED!
     out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
@@ -91,3 +100,6 @@ export function createHeroQueue({ hold = 0.75, quick = 0.4, limit = 2 } = {}) {
     get waiting() { return q.length; },
   };
 }
+
+/** The gate-streak line on the combo tag: '' under two clean gates in a row, then "GATE x5 · STREAK". */
+export function streakText(streak = 0) { return streak >= 2 ? `GATE x${streak} · STREAK` : ''; }

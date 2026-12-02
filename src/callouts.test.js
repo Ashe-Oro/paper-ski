@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HERO, CHIP, SHEET_TINT, contrast, onSheet, calloutFor, createHeroQueue } from './callouts.js';
+import { HERO, CHIP, SHEET_TINT, contrast, onSheet, calloutFor, createHeroQueue, streakText } from './callouts.js';
 
 describe('callout cards are readable', () => {
   it('contrast maths: black on white is 21, a colour on itself is 1', () => {
@@ -13,7 +13,7 @@ describe('callout cards are readable', () => {
     }
   });
   it('covers every shout in the direction: near miss, gate smash, big air, combo, turbo, crash', () => {
-    for (const k of ['near', 'smash', 'air', 'combo', 'turbo', 'crash', 'spin', 'miss', 'grab']) expect(HERO[k]).toBeTruthy();
+    for (const k of ['near', 'smash', 'air', 'combo', 'turbo', 'crash', 'spin', 'miss', 'grab', 'broken']) expect(HERO[k]).toBeTruthy();
   });
 });
 
@@ -31,6 +31,23 @@ describe('what each event says', () => {
     expect(calloutFor({ type: 'land', big: true, points: 1260, spins: 2, mult: 2 }).hero).toMatchObject({ kind: 'air', text: 'BIG AIR!', sub: '+1,260 · 720' });
     expect(calloutFor({ type: 'crash', wipeout: true, bailed: 300 })).toMatchObject({ hero: { kind: 'crash', text: 'WIPEOUT!' }, chips: [{ kind: 'bad', text: '-300 BAILED' }] });
     expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate }).hero).toMatchObject({ kind: 'miss', sub: '+2s' });
+  });
+  it('a missed gate that takes a multiplier with it is the red COMBO BROKEN card; with nothing to lose it is the small MISSED!', () => {
+    const broken = calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 3, streak: 5 });
+    expect(broken.hero).toEqual({ kind: 'broken', text: 'COMBO BROKEN', sub: 'MISSED GATE · +2s' });
+    expect(broken.chips).toEqual([{ kind: 'bad', text: 'x3 COMBO LOST' }, { kind: 'bad', text: 'GATE x5 STREAK OVER' }]);
+    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 0 })).toEqual({ hero: { kind: 'miss', text: 'MISSED!', sub: '+2s' }, chips: [] });
+    expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 1 }).hero.kind).toBe('miss');
+    // it is a red card with pale lettering, and it outranks the points cards (only a crash and nothing else jumps it)
+    expect(HERO.broken.pri).toBeGreaterThan(HERO.turbo.pri); expect(HERO.broken.pri).toBeLessThan(HERO.crash.pri);
+    const q = createHeroQueue(); q.push({ kind: 'smash', text: 'GATE SMASH!' }, 0); q.push({ kind: 'combo', text: 'COMBO x3' }, 0.02); q.push(broken.hero, 0.04);
+    expect(q.tick(0.45).text).toBe('COMBO BROKEN');
+  });
+  it('the gate streak rides on the gate chips and on the combo tag', () => {
+    expect(calloutFor({ type: 'gate', passed: true, points: 100, streak: 1, gate }).chips).toEqual([{ kind: 'blue', text: '+100 GATE' }]);
+    expect(calloutFor({ type: 'gate', passed: true, points: 420, streak: 5, gate }).chips).toEqual([{ kind: 'blue', text: '+420 GATE x5' }]);
+    expect(calloutFor({ type: 'gate', passed: true, smash: true, points: 600, streak: 3, gate })).toEqual({ hero: { kind: 'smash', text: 'GATE SMASH!', sub: '+600 · GATE x3' }, chips: [{ kind: 'blue', text: '+600 SMASH x3' }] });
+    expect(streakText(0)).toBe(''); expect(streakText(1)).toBe(''); expect(streakText(2)).toBe('GATE x2 · STREAK'); expect(streakText(5)).toBe('GATE x5 · STREAK');
   });
   it('grabs and threaded shaves shout too', () => {
     expect(calloutFor({ type: 'grab', kind: 'mute', points: 400 }).hero).toMatchObject({ kind: 'grab', text: 'MUTE GRAB!', sub: '+400' });

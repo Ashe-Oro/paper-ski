@@ -9,7 +9,7 @@ export const RULES = {
   parTime: 110, timePoints: 25,   // finish bonus: points per second under par
   crashPoints: -50,
   // arcade layer: every clean gate, near miss and scoring landing chains the combo; the multiplier grows every 2 links
-  comboStep: 2, multMax: 5, nearMissPoints: 50, smashPoints: 50, smashEdge: 0.9, bigAir: 1.0,
+  comboStep: 2, multMax: 5, nearMissPoints: 50, smashPoints: 100, smashEdge: 0.9, bigAir: 1.0,
   turboGate: 0.25, turboNear: 0.3, turboAir: 0.2, turboSmash: 0.12, turboSpin: 0.25, turboGrab: 0.15,   // how much each fills the turbo meter (1 = full)
   turboAuto: 2.0,       // a full meter left alone this long fires by itself (on the snow): turbo is never wasted
   threadTime: 1.0,      // two close shaves inside this many seconds: the second is THREADED! and pays double
@@ -17,9 +17,11 @@ export const RULES = {
   speedFrom: 19, speedPoints: 30, speedPointsMax: 70, speedTurbo: 0.035,   // above ~68 km/h: points/s (more the faster), turbo/s
   carveEdge: 0.3, carveMinSpeed: 10, carvePoints: 25, carveTurbo: 0.04,     // a hard carve at speed: points/s, turbo/s
   // gate magnet: close to a gate, a skier who is about to clip a pole (or just miss) is eased into the gap
-  assistRange: 16, assistInner: 1.1, assistReach: 2.4, assistRate: 3.4,     // metres before the gate, metres inside / outside the pole, m/s sideways
-  // the stamped grade on the finish card: score needed, and the share of the gates you must have passed
-  grades: [['S', 40000, 0.9], ['A', 24000, 0.75], ['B', 11000, 0.5]],
+  // (it eases you only as far as the pole's inside edge: a gate saved by the magnet is a pole clip, a GATE SMASH)
+  assistRange: 16, assistInner: 0.55, assistReach: 2.4, assistRate: 3.4,    // metres before the gate, metres inside / outside the pole, m/s sideways
+  // the stamped grade on the finish card: score needed, and the share of the gates you must have passed. The gates are
+  // the spine of the run: under 70 % of them (15 of 21) nothing above a C is stamped, whatever the score
+  grades: [['S', 40000, 0.9], ['A', 24000, 0.8], ['B', 11000, 0.7]],
 };
 
 /** The finish grade: 'S' | 'A' | 'B' | 'C' from the score and the share of gates passed (a wild run that skips the gates never gets the top stamp). */
@@ -27,6 +29,22 @@ export function gradeFor({ score = 0, gatesPassed = 0, gates = 0 } = {}) {
   const share = gates > 0 ? gatesPassed / gates : 1;
   for (const [g, need, gateShare] of RULES.grades) if (score >= need && share >= gateShare - 1e-9) return g;
   return 'C';
+}
+/** How many of `gates` a grade asks for ('C' asks for none). */
+export function gatesFor(grade, gates) { const row = RULES.grades.find(([g]) => g === grade); return row ? Math.ceil(row[2] * gates - 1e-9) : 0; }
+/**
+ * The grade and what held it down: { grade, byScore (what the score alone would have earned), capped (the gates held it
+ * down), need (gates to pass for the next stamp up that the score already deserves; 0 when not capped) }.
+ */
+export function gradeInfo({ score = 0, gatesPassed = 0, gates = 0 } = {}) {
+  const order = ['C', 'B', 'A', 'S'], grade = gradeFor({ score, gatesPassed, gates }), byScore = gradeFor({ score, gatesPassed: 1, gates: 1 });
+  const capped = order.indexOf(byScore) > order.indexOf(grade), next = capped ? order[order.indexOf(grade) + 1] : '';
+  return { grade, byScore, capped, next, need: capped ? gatesFor(next, gates) : 0 };
+}
+/** A trick's name for the finish card: the turns and the grabs of one flight (mask: 1 = mute, 2 = tail). '' for plain air. */
+export function trickLabel(spins = 0, mask = 0) {
+  const grabs = [mask & 1 ? 'MUTE' : '', mask & 2 ? 'TAIL' : ''].filter(Boolean);
+  return [spins > 0 ? String(spins * 360) : '', grabs.length ? `${grabs.join(' + ')} GRAB` : ''].filter(Boolean).join(' ');
 }
 
 /**
@@ -61,13 +79,13 @@ export function finishBonus(time) { return Math.max(0, Math.round((RULES.parTime
 export function createGame(course, { best = null } = {}) {
   const g = {
     course, phase: 'title', skier: createSkier(0), clock: 0, penalty: 0, countdown: 0, score: 0, gatesPassed: 0, gatesMissed: 0,
-    streak: 0, gateIndex: 0, crashes: 0, invincible: false, best, result: null, runTime: 0, bestAir: 0, bestSpin: 0, spins: 0, combo: 0, bestCombo: 0, turbo: 0, nearMisses: 0, style: 0, styleAcc: 0, airBank: 0, assisted: 0, topSpeed: 0, turbos: 0, autoTurbos: 0, turboFullT: 0, grabs: 0, threads: 0, lastNearT: -9,
+    streak: 0, gateIndex: 0, crashes: 0, invincible: false, best, result: null, runTime: 0, bestAir: 0, bestSpin: 0, spins: 0, combo: 0, bestCombo: 0, turbo: 0, nearMisses: 0, style: 0, styleAcc: 0, airBank: 0, assisted: 0, topSpeed: 0, turbos: 0, autoTurbos: 0, turboFullT: 0, grabs: 0, threads: 0, lastNearT: -9, bestStreak: 0, bestTrick: null, smashes: 0,
     get time() { return g.clock + g.penalty; },
     get mult() { return comboMult(g.combo); },
   };
   const reset = () => {
     Object.assign(g, { skier: createSkier(0), clock: 0, penalty: 0, countdown: 0, score: 0, gatesPassed: 0, gatesMissed: 0,
-      streak: 0, gateIndex: 0, crashes: 0, result: null, runTime: 0, bestAir: 0, bestSpin: 0, spins: 0, combo: 0, bestCombo: 0, turbo: 0, nearMisses: 0, style: 0, styleAcc: 0, airBank: 0, assisted: 0, topSpeed: 0, turbos: 0, autoTurbos: 0, turboFullT: 0, grabs: 0, threads: 0, lastNearT: -9 });
+      streak: 0, gateIndex: 0, crashes: 0, result: null, runTime: 0, bestAir: 0, bestSpin: 0, spins: 0, combo: 0, bestCombo: 0, turbo: 0, nearMisses: 0, style: 0, styleAcc: 0, airBank: 0, assisted: 0, topSpeed: 0, turbos: 0, autoTurbos: 0, turboFullT: 0, grabs: 0, threads: 0, lastNearT: -9, bestStreak: 0, bestTrick: null, smashes: 0 });
   };
   /** title -> countdown (also restarts a finished or running game). */
   g.start = () => { reset(); g.phase = 'countdown'; g.countdown = RULES.countdown; };
@@ -122,6 +140,10 @@ export function createGame(course, { best = null } = {}) {
         e.points = Math.max(g.airBank, airPoints(e.airTime, e.ramp, e.popped, e.spins, e.grabs) * g.mult); e.big = e.airTime >= RULES.bigAir;
         // most of it already ticked in live while in the air
         g.score += e.points - g.airBank; g.airBank = 0; g.bestAir = Math.max(g.bestAir, e.airTime); g.bestSpin = Math.max(g.bestSpin, e.spins || 0); g.spins += e.spins || 0; g.grabs += e.grabs || 0;
+        if (e.points > 0 && ((e.spins || 0) > 0 || (e.grabs || 0) > 0)) {   // the best single trick of the run, by what it paid
+          const worth = trickPoints(e.spins) + GRAB_POINTS * (e.grabs || 0);
+          if (!g.bestTrick || worth > g.bestTrick.worth) g.bestTrick = { name: trickLabel(e.spins || 0, e.grabMask ?? ((e.grabs || 0) >= 2 ? 3 : (e.grabs || 0) ? 1 : 0)), worth, spins: e.spins || 0, grabs: e.grabs || 0 };
+        }
         if (e.points > 0) { charge(RULES.turboAir * e.airTime + RULES.turboSpin * (e.spins || 0) + RULES.turboGrab * (e.grabs || 0)); link(); for (let k = 0; k < (e.spins || 0) + (e.grabs || 0); k++) link(); }
       } else if (e.type === 'grab') { e.points = GRAB_POINTS * g.mult;
       } else if (e.type === 'crash') { e.bailed = g.airBank; g.score -= g.airBank; g.airBank = 0; g.phase = 'crashed'; g.crashes++; g.streak = 0; g.combo = 0; g.turbo *= 0.5; g.score = Math.max(0, g.score + RULES.crashPoints); }
@@ -159,16 +181,19 @@ export function createGame(course, { best = null } = {}) {
       // where the skier crossed the gate line
       const t = s.d > d0 ? (gate.d - d0) / (s.d - d0) : 1, xAt = s.x - (1 - t) * s.speed * Math.sin(s.heading) * dt;
       if (Math.abs(xAt - gate.x) <= gate.half) {
-        g.gatesPassed++; g.streak++;
+        g.gatesPassed++; g.streak++; g.bestStreak = Math.max(g.bestStreak, g.streak);
         // brushing a flag on the way through is a GATE SMASH: a bonus and a little more turbo
-        const smash = Math.abs(xAt - gate.x) >= gate.half - RULES.smashEdge, side = xAt >= gate.x ? 1 : -1;
+        // (the pole on that side snaps flat in a burst of splinters)
+        const smash = Math.abs(xAt - gate.x) >= gate.half - RULES.smashEdge, side = xAt >= gate.x ? 1 : -1; if (smash) g.smashes++;
         const points = (RULES.gatePoints + Math.min(g.streak - 1, RULES.streakMax) * RULES.streakPoints + (smash ? RULES.smashPoints : 0)) * g.mult;
         g.score += points; charge(RULES.turboGate + (smash ? RULES.turboSmash : 0));
         ev.push({ type: 'gate', gate, passed: true, points, streak: g.streak, smash, side });
         link();
       } else {
+        // a miss breaks the chain: the gate streak and the combo both go (broke = the multiplier that was lost, 0 if there was none)
+        const broke = g.mult > 1 ? g.mult : 0, streak = g.streak;
         g.gatesMissed++; g.streak = 0; g.combo = 0; g.penalty += RULES.missPenalty;
-        ev.push({ type: 'gate', gate, passed: false, penalty: RULES.missPenalty });
+        ev.push({ type: 'gate', gate, passed: false, penalty: RULES.missPenalty, broke, streak, side: xAt >= gate.x ? 1 : -1 });
       }
     }
     if (s.d >= course.length) {
@@ -178,8 +203,9 @@ export function createGame(course, { best = null } = {}) {
       const isBest = !prev || g.score > prev.score || (g.score === prev.score && time < prev.time);
       const previousFastest = prev?.fastest ?? prev?.time ?? Infinity;
       const isFastest = time < previousFastest;
-      g.result = { time, score: g.score, bonus, gatesPassed: g.gatesPassed, gatesMissed: g.gatesMissed, gates: course.gates.length, crashes: g.crashes, isBest, isFastest, bestAir: g.bestAir, bestSpin: g.bestSpin, spins: g.spins, bestCombo: g.bestCombo, bestMult: comboMult(g.bestCombo), nearMisses: g.nearMisses, topSpeed: g.topSpeed, grabs: g.grabs, turbos: g.turbos };
-      g.result.grade = gradeFor(g.result);
+      g.result = { time, score: g.score, bonus, gatesPassed: g.gatesPassed, gatesMissed: g.gatesMissed, gates: course.gates.length, crashes: g.crashes, isBest, isFastest, bestAir: g.bestAir, bestSpin: g.bestSpin, spins: g.spins, bestCombo: g.bestCombo, bestMult: comboMult(g.bestCombo), nearMisses: g.nearMisses, topSpeed: g.topSpeed, grabs: g.grabs, turbos: g.turbos,
+        first: !prev, bestStreak: g.bestStreak, bestTrick: g.bestTrick ? g.bestTrick.name : '', smashes: g.smashes };
+      Object.assign(g.result, gradeInfo(g.result));
       const highScore = isBest ? { time, score: g.score } : prev;
       g.best = { ...highScore, fastest: Math.min(time, previousFastest) };
       g.phase = 'finished'; s.crashT = 0;

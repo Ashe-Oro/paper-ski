@@ -72,8 +72,13 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         g.strokeStyle = q() < 0.6 ? `rgba(150,160,220,${0.07 + q() * 0.05})` : `rgba(255,255,255,${0.25 + q() * 0.25})`; g.lineWidth = 0.8 + q() * 0.9;
         for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + dx / 2 - dy / len * bend, y + oy + dy / 2 + dx / len * bend, x + ox + dx, y + oy + dy); g.stroke(); }
       }
-      // groomed corduroy: crisp, faint lilac lines down the fall line
-      for (let i = 0; i < 14; i++) { g.strokeStyle = `rgba(128,140,214,${0.04 + q() * 0.03})`; g.lineWidth = 1.2 + q() * 0.8; const x = (i + 0.5) * S / 14; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, S); g.stroke(); }
+      // groomed corduroy down the fall line: a faint lilac furrow every half metre with a scuffed white ridge beside it,
+      // and every fourth one pressed a little deeper (the groomer's track), so the stripes still read at chase distance
+      for (let i = 0; i < 14; i++) {
+        const x = (i + 0.5) * S / 14, deep = i % 4 === 1;
+        g.fillStyle = `rgba(124,138,216,${(deep ? 0.12 : 0.055) + q() * 0.02})`; g.fillRect(x - (deep ? 4 : 2.5), 0, deep ? 8 : 5, S);
+        g.fillStyle = `rgba(255,255,255,${deep ? 0.45 : 0.26})`; g.fillRect(x + (deep ? 4 : 2.5), 0, 2, S);
+      }
     } });
   const heights = new Float32Array(cols * rows), diag = new Uint8Array(cols * rows);
   {
@@ -90,7 +95,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const nTri = (cols - 1) * (rows - 1) * 2;
     const pos = new Float32Array(nTri * 9), uv = new Float32Array(nTri * 6), colr = new Float32Array(nTri * 9);
     // paper tones, lit side to shaded side (values above 1 keep the lit panels a clean white under the warm key)
-    const TONES = [[1.08, 1.07, 1.04], [1.03, 1.028, 1.015], [0.93, 0.95, 1.04], [0.84, 0.88, 1.05], [0.75, 0.81, 1.05]];
+    const TONES = [[1.09, 1.08, 1.045], [1.015, 1.015, 1.01], [0.905, 0.93, 1.04], [0.815, 0.865, 1.05], [0.72, 0.79, 1.05]];   // five clear value steps
     const KEY = new THREE.Vector3(-0.78, 0.92, 0.5).normalize(), FLATN = new THREE.Vector3(0, 1, -SLOPE).normalize(), base = FLATN.dot(KEY);
     const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3();
     let t = 0;
@@ -100,7 +105,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       for (const [i, j, V] of P3) { const k = j * cols + i; V.set(X0 + i * DX, heights[k], -(D0 + j * DD)); off += px[k] / 3; }
       N.subVectors(B, A).cross(C.clone().sub(A)).normalize(); if (N.y < 0) N.negate();
       // how far this panel is turned from the key, stretched so the gentle piste folds still show, plus a little chance
-      const turn = (base - N.dot(KEY)) * (off < 3 ? 26 : 9) + (q() - 0.5) * 1.3 + Math.min(1, off / 16) * 0.5;
+      const turn = (base - N.dot(KEY)) * (off < 3 ? 30 : 9) + (q() - 0.5) * 1.5 + Math.min(1, off / 16) * 0.5;
       const tone = TONES[Math.max(0, Math.min(TONES.length - 1, Math.round(1.2 + turn * 1.5)))];
       for (const [, , V] of P3) {
         pos[t * 3] = V.x; pos[t * 3 + 1] = V.y; pos[t * 3 + 2] = V.z; uv[t * 2] = V.x; uv[t * 2 + 1] = -V.z;
@@ -218,7 +223,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   function resetPops(skierD, time, intro = false) {
     if (!sorted) { pops.sort((a, b) => a.key - b.key); hinged.sort((a, b) => a.d - b.d); sorted = true; }
     active.length = 0;
-    for (const it of pops) { it.fall = 0; it.apply(0); it.t0 = null; it.mode = null; it.up = false; it.down = false; it.stay = false; if (it.group) it.group.visible = false; }
+    for (const it of pops) { it.fall = 0; if (it.open0) it.open = it.open0; it.apply(0); it.t0 = null; it.mode = null; it.up = false; it.down = false; it.stay = false; if (it.group) it.group.visible = false; }
     pointer = 0; viewI = 0; hideI = 0; gateI = gateItems.findIndex((it) => it.d > skierD - 3); if (gateI < 0) gateI = gateItems.length;
     updatePops(skierD, time, intro ? 'intro' : 'reset');
   }
@@ -248,9 +253,10 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       } else if (it.mode === 'fold') {    // slapped flat for good: a gate the skier has been through, a prop the camera would fly through
         const f = t / it.dur;
         if (f < 1) it.apply(1 - f * f);
+        else if (it.under) it.apply(-it.under * Math.min(1, (t - it.dur) / 0.07));   // on through the snow: put away under the page
         else it.apply(Math.max(0, (it.bounce ?? 0.06) * Math.exp(-(t - it.dur) * 9) * Math.abs(Math.sin((t - it.dur) * 21))));
-        done = t > it.dur + 0.5;
-        if (done) { it.apply(0); it.down = true; }
+        done = t > it.dur + (it.under ? 0.07 : 0.5);
+        if (done) { it.apply(it.under ? -it.under : 0); it.down = true; if (it.under && it.group) it.group.visible = false; }
       } else if (it.mode === 'flutter') { // a passing skier's wake: the card rocks on its hinge and settles
         it.apply(1 - it.amp * Math.exp(-4.2 * t) * Math.sin(15 * t)); done = t > 1.2;
         if (done) it.apply(1);
@@ -336,10 +342,12 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   // down into the gap), a pennant flying off each pole, and a fat chevron of the same card lying on the snow in the
   // gap. Red and blue alternate. A gate you have been through folds flat on its hinge, away from you. ------------------
   {
-    const half = GATE_HALF, xi = half + GATE_POLE - 0.22, xo = half + GATE_POLE + 0.22, yb = 4.05, yt = 4.95, cap = 0.3, tooth = 0.7, NT = 8, tw = (xi * 2) / NT;
-    const pts = [[-xo, 0], [-xi, 0], [-xi, yb]];
-    for (let k = 0; k < NT; k++) pts.push([-xi + (k + 0.5) * tw, yb - tooth], [-xi + (k + 1) * tw, yb]);
-    pts.push([xi, 0], [xo, 0], [xo, yt - 1.15], [xo + 1.6, yt - 0.55], [xo, yt + 0.05], [xo, yt + cap], [xi, yt + cap], [xi, yt], [-xi, yt], [-xi, yt + cap], [-xo, yt + cap], [-xo, yt + 0.05], [-xo - 1.6, yt - 0.55], [-xo, yt - 1.15]);
+    const half = GATE_HALF, xp = half + GATE_POLE, xi = xp - 0.22, xo = xp + 0.22, yb = 4.05, yt = 4.95, cap = 0.3, tooth = 0.7, NT = 8, tw = (xi * 2) / NT;
+    // the card is cut down the middle of the arch: each half stands on its own pole (this is the right half; the left
+    // one is the same card mirrored). Closed, the two make one arch; a skier coming through swings them open like doors.
+    const pts = [[0, yb]];
+    for (let k = NT / 2; k < NT; k++) pts.push([-xi + (k + 0.5) * tw, yb - tooth], [-xi + (k + 1) * tw, yb]);
+    pts.push([xi, 0], [xo, 0], [xo, yt - 1.15], [xo + 1.6, yt - 0.55], [xo, yt + 0.05], [xo, yt + cap], [xi, yt + cap], [xi, yt], [0, yt]);
     const gateCard = (base) => card(pts, (P) => {
       const deep = P2.shade(base, -0.2), cream = '#f6ecd2';
       P.fill(cream); P.felt(0.3);
@@ -349,7 +357,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       P.layer((g) => { g.beginPath(); g.moveTo(-xi, yt); g.lineTo(-xi, yb); for (let k = 0; k < NT; k++) { g.lineTo(-xi + (k + 0.5) * tw, yb - tooth); g.lineTo(-xi + (k + 1) * tw, yb); } g.lineTo(xi, yt); g.fill(); }, base, { lip: 0.8, shadow: 1.1, depth: 1.3 });
       P.layer((g) => { for (let k = 1; k < NT; k += 2) { g.beginPath(); g.moveTo(-xi + k * tw + 0.07, yb); g.lineTo(-xi + (k + 0.5) * tw, yb - tooth + 0.09); g.lineTo(-xi + (k + 1) * tw - 0.07, yb); g.fill(); } }, cream, { lip: 0.4, shadow: 0.5 });
       P.layer((g) => { g.fillRect(-xi, yt - 0.13, xi * 2, 0.13); }, deep, { lip: 0.2, shadow: 0.3 });
-      // cream arrows on the band: this way, down through the gap
+      // cream arrows on the band: this way, down through the gap (the middle one is cut in two by the seam)
       P.layer((g) => { for (let k = -2; k <= 2; k++) { const cx = k * 1.75, y1 = yt - 0.22, y0 = yb + 0.1, w = 0.52; g.beginPath(); g.moveTo(cx - w, y1); g.lineTo(cx, y1 - 0.24); g.lineTo(cx + w, y1); g.lineTo(cx + w, y1 - 0.26); g.lineTo(cx, y0); g.lineTo(cx - w, y1 - 0.26); g.fill(); } }, cream, { lip: 0.4, shadow: 0.6 });
       // the pennants flying off the poles
       P.layer((g) => { for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * xo, yt - 1.15); g.lineTo(sx * (xo + 1.6), yt - 0.55); g.lineTo(sx * xo, yt + 0.05); g.fill(); } }, base, { lip: 0.8, shadow: 0.9 });
@@ -363,12 +371,24 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       P.layer((g) => { for (const sx of [-1, 1]) for (const u of [0.3, 0.62]) { const x0 = sx * cw * u, x1 = sx * cw * (u + 0.13), y = (x) => 1.5 * (1 - Math.abs(x) / cw); g.beginPath(); g.moveTo(x0, y(x0) + 0.2); g.lineTo(x1, y(x1) + 0.2); g.lineTo(x1, y(x1) + 1.05); g.lineTo(x0, y(x0) + 1.05); g.fill(); } }, '#f6ecd2', { lip: 0.3, shadow: 0.4 });
     }, { pxPerUnit: 40, contact: null, folds: [], seed: base === COL.red ? 43 : 44, thickness: 0.05 });
     const kinds = { red: gateCard(COL.red), blue: gateCard(COL.blue) }, mats = { red: matCard(COL.red), blue: matCard(COL.blue) };
+    // what the view check samples of a half (its outline, and points up the pole and along the arch)
+    const probe = [...pts, [xp, 1.2], [xp, 2.4], [xp, 3.6], [xi * 0.5, yt - 0.4], [xi * 0.25, yb], [xi * 0.75, yb]];
+    const OPEN = 1.15;   // radians each half swings outward as it goes down: it lands outside its own pole, clear of the gap
     for (const gate of course.gates) {
-      const src = kinds[gate.color], m = new THREE.Mesh(src.geometry, src.material); m.castShadow = m.receiveShadow = true; m.name = 'gate';
-      // it lies down along the snow that is really there (the piste rolls a little), so the skier skis cleanly over it
-      const drop = (groundY(gate.x, gate.d) - groundY(gate.x, gate.d + yt + cap)) / (yt + cap);
-      const it = addHinged(m, gate.x, gate.d, 0, 140, 0.5, 0, null, -(Math.PI / 2 + Math.atan(drop)) + 0.012);
-      it.gate = gate; it.mesh = m; it.bounce = 0.015; gateItems.push(it);
+      // it lies down along the snow that is really there (the piste rolls a little)
+      const drop = Math.atan((groundY(gate.x, gate.d) - groundY(gate.x, gate.d + yt + cap)) / (yt + cap));
+      for (const sd of [-1, 1]) {
+        const src = kinds[gate.color], m = new THREE.Mesh(src.geometry, src.material); m.castShadow = m.receiveShadow = true; m.name = 'gate';
+        // three hinges, one inside the other: the page's own tilt (so the flat card lies IN the slope), the door swing
+        // about the pole, the fold-down. Standing (p = 1) all three are zero: the card is upright, square to the fall line.
+        const tilt = new THREE.Group(), swing = new THREE.Group(), pivot = new THREE.Group(), px = gate.x + sd * xp;
+        tilt.name = 'gate'; tilt.position.set(px, groundY(px, gate.d), -gate.d); tilt.add(swing); swing.add(pivot); pivot.add(m); scene.add(tilt); tilt.visible = false;
+        m.scale.x = sd; m.position.x = -sd * xp;
+        const it = { key: gate.d - 140, d: gate.d, hash: r(), size: sd > 0 ? 0.5 : 0, x: px, group: tilt, rad: null, depth: 0, gate, mesh: m, side: sd, px, open0: OPEN, open: OPEN, under: 0.16, probe, outline: pts };
+        // p < 0: past flat, down through the slit in the page (a gate you have been through is put away under the snow)
+        it.apply = (p) => { const q = 1 - p, qc = Math.min(1, Math.max(0, q)); tilt.rotation.x = -drop * qc; swing.rotation.y = -sd * it.open * qc; pivot.rotation.x = (-Math.PI / 2 + 0.012) * q; };
+        pops.push(it); hinged.push(it); gateItems.push(it);
+      }
     }
     for (const color of ['red', 'blue']) {
       const list = course.gates.filter((g) => g.color === color), im = new THREE.InstancedMesh(mats[color].geometry, mats[color].material, list.length);
@@ -378,11 +398,70 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
-  // ---- the racing line: small cut-paper chevrons on the snow, in the colour of the gate they lead to ------------------
+  // ---- prints on the snow: everything painted or cast onto the sheet is cut to the facets it lies on (each piece is
+  // clipped against the folded slope's own triangles, so it bends over every crease with the sheet and never sinks
+  // into it) and all of it goes into ONE static mesh: the racing line (chevrons in the colour of the gate they lead to,
+  // a stencilled blue dash between them), and the long lilac shadows the pines throw across the piste edges. ---------
   {
-    const w = 0.78, t = 0.42, len = 0.7, sh = new THREE.Shape([[-w, 0], [0, len], [w, 0], [w, t], [0, len + t], [-w, t]].map(([x, y]) => new THREE.Vector2(x, y)));
-    const geo = new THREE.ShapeGeometry(sh), mat = paperMaterial({ color: '#ffffff', map: paper.map, vertexColors: true });
-    mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
+    const pos = [], col = [], uv = [];
+    const clipHalf = (poly, ax, ad, nx, nd) => {   // keep the side of the line through (ax, ad) that (nx, nd) points to
+      const out = [];
+      for (let k = 0; k < poly.length; k++) {
+        const P0 = poly[k], P1 = poly[(k + 1) % poly.length], s0 = (P0[0] - ax) * nx + (P0[1] - ad) * nd, s1 = (P1[0] - ax) * nx + (P1[1] - ad) * nd;
+        if (s0 >= 0) out.push(P0);
+        if ((s0 >= 0) !== (s1 >= 0)) { const t = s0 / (s0 - s1); out.push([P0[0] + (P1[0] - P0[0]) * t, P0[1] + (P1[1] - P0[1]) * t]); }
+      }
+      return out;
+    };
+    /** Lay a convex polygon ([[x, d], ...]) on the slope in one ink ([r, g, b] as the paper's tone). */
+    const drape = (poly, ink, lift = 0.03) => {
+      let xa = Infinity, xb = -Infinity, da = Infinity, db = -Infinity;
+      for (const [x, d] of poly) { xa = Math.min(xa, x); xb = Math.max(xb, x); da = Math.min(da, d); db = Math.max(db, d); }
+      const i0 = Math.max(0, Math.floor((xa - X0) / DX)), i1 = Math.min(cols - 2, Math.floor((xb - X0) / DX)), j0 = Math.max(0, Math.floor((da - D0) / DD)), j1 = Math.min(rows - 2, Math.floor((db - D0) / DD));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x0 = X0 + i * DX, x1 = x0 + DX, d0 = D0 + j * DD, d1 = d0 + DD;
+        const tris = diag[j * cols + i] ? [[[x0, d0], [x1, d0], [x1, d1]], [[x0, d0], [x1, d1], [x0, d1]]] : [[[x0, d0], [x1, d0], [x0, d1]], [[x1, d0], [x1, d1], [x0, d1]]];
+        for (const T of tris) {
+          let out = poly;
+          for (let e = 0; e < 3 && out.length >= 3; e++) {
+            const A = T[e], B = T[(e + 1) % 3], C = T[(e + 2) % 3];
+            let nx = -(B[1] - A[1]), nd = B[0] - A[0];
+            if ((C[0] - A[0]) * nx + (C[1] - A[1]) * nd < 0) { nx = -nx; nd = -nd; }
+            out = clipHalf(out, A[0], A[1], nx, nd);
+          }
+          if (out.length < 3) continue;
+          // the piece faces up: (x, d) runs clockwise seen from above when its signed area is positive
+          let area = 0; for (let k = 0; k < out.length; k++) { const P0 = out[k], P1 = out[(k + 1) % out.length]; area += P0[0] * P1[1] - P1[0] * P0[1]; }
+          if (Math.abs(area) < 1e-4) continue;
+          if (area < 0) out = out.slice().reverse();
+          for (let k = 1; k < out.length - 1; k++) for (const [x, d] of [out[0], out[k], out[k + 1]]) { pos.push(x, groundY(x, d) + lift, -d); col.push(ink[0], ink[1], ink[2]); uv.push(x, d); }
+        }
+      }
+    };
+    const tone = (hex, k = 1) => { const c = new THREE.Color(hex); return [c.r * k, c.g * k, c.b * k]; };
+
+    // the pines' shadows: every pine near the piste throws a long cut shadow away from the key (three stacked tiers
+    // and a trunk, like the pine itself), further than the real shadow map reaches. Laid first: the line is printed over them.
+    {
+      const L = new THREE.Vector3(...theme.keyDir).normalize(), reach = Math.min(2.6, 1.45 / Math.max(0.3, L.y / Math.hypot(L.x, L.z)));
+      const sdir = [-L.x, L.z], sl = Math.hypot(sdir[0], sdir[1]) || 1, ux = sdir[0] / sl, ud = sdir[1] / sl, vx = ud, vd = -ux;
+      const ink = tone(P2.mix('#ffffff', theme.shadow, 0.62), 1.02);
+      const at = (t, a, b) => [t.x + ux * a + vx * b, t.d + ud * a + vd * b];
+      let n = 0;
+      for (const t of course.decor) {
+        if (t.kind !== 'tree') continue;
+        const off = Math.abs(t.x - centreX(t.d));
+        if (off > HALF_W + 13 || off < HALF_W - 2 || t.d < -20 || t.d > course.length + 60) continue;
+        const tall = (t.v % 2 ? 6.2 : 5.2) * t.scale, len = Math.min(14, tall * reach), w = (t.v % 2 ? 1.55 : 1.7) * t.scale;
+        drape([at(t, 0, -0.2), at(t, len * 0.16, -0.2), at(t, len * 0.16, 0.2), at(t, 0, 0.2)], ink, 0.022);
+        for (const [a0, a1, k] of [[0.12, 0.6, 1], [0.36, 0.82, 0.8], [0.58, 1, 0.58]]) drape([at(t, len * a0, -w * k), at(t, len * a1, 0), at(t, len * a0, w * k)], ink, 0.022);
+        n++;
+      }
+      void n;
+    }
+
+    // the racing line
+    const w = 0.78, th = 0.42, len = 0.7, inks = { red: tone('#e2574b'), blue: tone('#3f74cf') }, paint = tone('#8fb6f2');
     const spots = [];
     for (let d = 26; d < course.length - 6; d += 3.6) {
       const gate = course.gates.find((g) => g.d > d - 4);
@@ -392,18 +471,19 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       if (course.moguls.some((m) => Math.abs(m.d - d) < m.r + 0.7 && Math.abs(m.x - x) < m.r + 0.7)) continue;
       spots.push({ d, x, color: gate ? gate.color : 'red' });
     }
-    // every chevron is printed into ONE mesh (they never move): a draw call for the whole racing line
-    const F = new THREE.Vector3(), R = new THREE.Vector3(), Nn = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0), inks = { red: new THREE.Color('#e2574b'), blue: new THREE.Color('#3f74cf') };
-    const src = geo.toNonIndexed(), sp3 = src.attributes.position, suv = src.attributes.uv, nV = sp3.count, pos = new Float32Array(spots.length * nV * 3), col = new Float32Array(spots.length * nV * 3), uv = new Float32Array(spots.length * nV * 2), v = new THREE.Vector3();
     spots.forEach((sp, i) => {
-      F.set(course.lineX(sp.d + 1) - course.lineX(sp.d - 1), groundY(course.lineX(sp.d + 1), sp.d + 1) - groundY(course.lineX(sp.d - 1), sp.d - 1), -2).normalize();
-      R.crossVectors(F, UPV).normalize(); Nn.crossVectors(R, F);
-      _m.makeBasis(R, F, Nn).setPosition(sp.x, groundY(sp.x, sp.d) + 0.06, -sp.d);
+      let fx = course.lineX(sp.d + 1) - course.lineX(sp.d - 1), fd = 2; const fl = Math.hypot(fx, fd); fx /= fl; fd /= fl;
+      const at = (a, b) => [sp.x + fd * a + fx * b, sp.d - fx * a + fd * b];   // a across (to the right), b along the line (downhill)
       const ink = inks[sp.color];
-      for (let k = 0; k < nV; k++) { v.fromBufferAttribute(sp3, k).applyMatrix4(_m); const o = (i * nV + k) * 3; pos[o] = v.x; pos[o + 1] = v.y; pos[o + 2] = v.z; col[o] = ink.r; col[o + 1] = ink.g; col[o + 2] = ink.b; uv[(i * nV + k) * 2] = suv.getX(k) + i * 0.37; uv[(i * nV + k) * 2 + 1] = suv.getY(k); }
+      drape([at(-w, 0), at(0, len), at(0, len + th), at(-w, th)], ink, 0.045);
+      drape([at(0, len), at(w, 0), at(w, th), at(0, len + th)], ink, 0.045);
+      // the stencil: a dash of blue paint between this chevron and the next, one corner cut
+      if (spots[i + 1] && spots[i + 1].d - sp.d < 3.7) drape([at(-0.3, 1.55), at(0.3, 1.55), at(0.3, 3.0), at(0.12, 3.2), at(-0.3, 3.2)], paint, 0.04);
     });
-    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); lg.setAttribute('color', new THREE.BufferAttribute(col, 3)); lg.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); lg.computeVertexNormals();
-    const mesh = new THREE.Mesh(lg, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'racing-line'; mesh.userData.noOcclude = true;
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); lg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); lg.computeVertexNormals();
+    const mat = paperMaterial({ color: '#ffffff', map: paper.map, vertexColors: true });
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
+    const mesh = new THREE.Mesh(lg, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'snow-prints'; mesh.userData.noOcclude = true;
     scene.add(mesh);
   }
 
@@ -459,7 +539,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
     scene.add(g);
     // the way in: three red chevrons of card lying on the snow
-    const cw = 2.7, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 1.15], [0, 2.4], [-cw, 1.15]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.4); gg.lineTo(-cw, 1.15); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
+    const cw = 2.4, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 0.8], [0, 2.05], [-cw, 0.8]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.05); gg.lineTo(-cw, 0.8); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
     for (const [k, back] of [[0, 5.5], [1, 10.5], [2, 15.5]]) {
       const m = new THREE.Mesh(arrow.geometry, arrow.material); m.receiveShadow = true; m.castShadow = false;
       const d = p.d - back, x = p.x + (centreX(d) - centreX(p.d)) * 0.5;
@@ -760,6 +840,24 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     // sky: a sheet of blue paper
     const skyTex = sheetTextures(renderer, { color: theme.sky, seed: 3, unitsPerTile: 1, fibres: 0.8, mottle: 0.018 }).map; skyTex.repeat.set(7, 3.5);
     const sky = new THREE.Mesh(new THREE.PlaneGeometry(5200, 2600), new THREE.MeshBasicMaterial({ map: skyTex })); sky.position.set(0, 300, -1500); place(sky, -20);
+    // sky bands: two or three more sheets of sky paper layered up from the horizon, each a shade nearer the light,
+    // each with a long scissor-cut top edge, a pale lip and the short shadow it drops on the sheet behind. One mesh.
+    if (theme.skyBands && theme.skyBands.length) {
+      const q = rng(course.seed * 7 + 400), pos = [], col = [], uv = [], W = 2700;
+      theme.skyBands.forEach(([hex, y0, sway], bi) => {
+        const c = new THREE.Color(hex), lip = c.clone().lerp(new THREE.Color('#ffffff'), 0.26), sh = new THREE.Color(bi ? theme.skyBands[bi - 1][0] : theme.sky).multiplyScalar(0.88);
+        // a long hand-cut edge: a few big slow swells, each cut as two or three straight snips of the scissors
+        const N = 16 + bi * 3, top = [], ph = q() * 6, ph2 = q() * 6;
+        for (let k = 0; k <= N; k++) { const u = k / N; top.push([-W + 2 * W * u + (k && k < N ? (q() - 0.5) * (W / N) * 0.8 : 0), y0 + sway * (Math.sin(u * 9.5 + ph) * 0.75 + Math.sin(u * 23 + ph2) * 0.3) + (q() - 0.5) * sway * 0.5]); }
+        const strip = (dy0, dy1, ink) => { for (let k = 0; k < N; k++) { const [xa, ya] = top[k], [xb, yb] = top[k + 1]; for (const [x, y] of [[xa, ya + dy0], [xb, yb + dy0], [xb, yb + dy1], [xa, ya + dy0], [xb, yb + dy1], [xa, ya + dy1]]) { pos.push(x, y, 0); col.push(ink.r, ink.g, ink.b); uv.push(x / 420, y / 420); } } };
+        strip(9, 0, sh);                                           // the shadow it drops on the sheet behind
+        for (let k = 0; k < N; k++) { const [xa, ya] = top[k], [xb, yb] = top[k + 1]; for (const [x, y] of [[xa, ya], [xb, yb], [xb, -1100], [xa, ya], [xb, -1100], [xa, -1100]]) { pos.push(x, y, 0); col.push(c.r, c.g, c.b); uv.push(x / 420, y / 420); } }
+        strip(0, -3.5, lip);                                       // the lit lip of the cut edge
+      });
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const bandTex = sheetTextures(renderer, { color: '#ffffff', seed: 4, unitsPerTile: 1, fibres: 0.8, mottle: 0.018 }).map;
+      const bands = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: bandTex, vertexColors: true, side: THREE.DoubleSide })); bands.name = 'sky-bands'; bands.position.set(0, 0, -1490); place(bands, -19.8);
+    }
     // ridges: each a jagged card with snow caps and fold facets
     const ridge = (z, yBase, hMin, hMax, n, base, cap, seed, order, snowLine = 0.55) => {
       const q = rng(seed), W = 3400, pts = [[-W / 2, 0]];
@@ -820,24 +918,31 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
    *  lined up on one of its poles. The arch then always comes down AHEAD of the skier, never behind their back. */
   const foldLead = (gate, skierX) => {
     const pole = gate.half + GATE_POLE;
-    return Math.min(Math.abs(skierX - (gate.x - pole)), Math.abs(skierX - (gate.x + pole))) < 1.9 ? 0.16 : 0.06;
+    return Math.min(Math.abs(skierX - (gate.x - pole)), Math.abs(skierX - (gate.x + pole))) < 1.9 ? 0.16 : 0.1;
   };
-  /** The skier has crossed a gate's line (through it or past it): the whole gate folds flat, away down the hill.
-   *  (Normally it is already folding: see foldGatesAhead. At a few frames a second this is what starts it, back-dated
+  /** One half of a gate goes: it swings outward on its pole as it folds down (the two halves open like doors), slaps
+   *  onto the snow outside the gap and goes on down through the slit: nothing is left lying under the camera. A half
+   *  whose pole the skier is brushing is knocked clean away, faster and further round. */
+  const foldGate = (it, time, skierX) => {
+    const hit = Math.abs(skierX - it.px) < 1.5;
+    return kick(it, time, 'fold', { dur: hit ? 0.08 : 0.12, open: hit ? 1.8 : it.open0 });
+  };
+  /** The skier has crossed a gate's line (through it or past it): both halves of the gate fold away.
+   *  (Normally they are already folding: see foldGatesAhead. At a few frames a second this is what starts it, back-dated
    *  to the same moment, so the fold looks the same at any frame rate.) */
   function passGate(gate, time, skierX = gate.x) {
-    for (const it of gateItems) if (it.gate === gate) kick(it, time - foldLead(gate, skierX), 'fold', { dur: 0.12 });
+    for (const it of gateItems) if (it.gate === gate) foldGate(it, time - foldLead(gate, skierX), skierX);
   }
-  /** Gates start to fold a blink before the skier reaches the line, so each is flat by the time the skier is a couple
-   *  of metres past it, whatever the frame rate (the camera, 7 m behind, never meets a standing gate). A skier lined
-   *  up on a pole (a gate smash, or a miss round the outside) gets a longer blink: that pole is down as they arrive,
-   *  so it never stands between the lens and the skier. */
+  /** Gates start to fold a blink before the skier reaches the line, so each is put away by the time the skier is a
+   *  couple of metres past it, whatever the frame rate (the camera, 7 m behind, never meets a gate, standing or lying).
+   *  A skier lined up on a pole (a gate smash, or a miss round the outside) gets a longer blink: that pole is down as
+   *  they arrive, so it never stands between the lens and the skier. */
   function foldGatesAhead(skierD, skierX, speed, time) {
     while (gateI < gateItems.length) {
       const it = gateItems[gateI], lead = foldLead(it.gate, skierX), ahead = it.d - skierD;
       if (ahead > lead * Math.max(1, speed)) break;
       gateI++;
-      kick(it, time - Math.min(0.4, lead - ahead / Math.max(1, speed)), 'fold', { dur: 0.12 });
+      foldGate(it, time - Math.min(0.4, lead - ahead / Math.max(1, speed)), skierX);
     }
   }
   /** Fold cards in the chase camera's path. Test their nearest edge so crossed pines and angled nets

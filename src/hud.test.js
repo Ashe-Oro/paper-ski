@@ -3,6 +3,7 @@ import { burstShards } from './hud.js';
 import { THEMES, themeFor } from './themes.js';
 import { RUNS } from './game/runs.js';
 import { contrast } from './callouts.js';
+import { layoutProblems } from '../scripts/hud-layout.mjs';
 
 describe('the turbo starburst (it replaced a full-screen white flash)', () => {
   const shards = burstShards();
@@ -48,5 +49,23 @@ describe('the light of each run', () => {
     const elev = (d) => Math.atan2(d[1], Math.hypot(d[0], d[2])) * 180 / Math.PI;
     expect(elev(THEMES.golden.keyDir)).toBeLessThan(35); expect(elev(THEMES.morning.keyDir)).toBeGreaterThan(40);
     expect(THEMES.golden.sun.y).toBeLessThan(THEMES.morning.sun.y); expect(THEMES.golden.sun.scale).toBeGreaterThan(1.3);
+  });
+});
+
+describe('the HUD layout check (scripts/hud-layout.mjs): the turbo prompt is docked above the gauge', () => {
+  const W = 1280, H = 720, turbo = { name: 'turbo', x: 350, y: 618, w: 580, h: 80 };
+  it('passes a prompt card sitting clear above the gauge', () => {
+    expect(layoutProblems([turbo, { name: 'prompt', x: 460, y: 560, w: 360, h: 46 }], W, H)).toEqual([]);
+  });
+  it('fails a prompt card slapped on the gauge (round 4), and one closer than 8 px to it', () => {
+    const on = layoutProblems([turbo, { name: 'prompt', x: 400, y: 600, w: 480, h: 86 }], W, H);
+    expect(on.some((p) => p.startsWith('overlap: turbo / prompt'))).toBe(true); expect(on.some((p) => p.includes('too close to the gauge'))).toBe(true);
+    const close = layoutProblems([turbo, { name: 'prompt', x: 460, y: 568, w: 360, h: 46 }], W, H);
+    expect(close).toHaveLength(1); expect(close[0]).toMatch(/4\.0px of air \(want >= 8\)/);
+  });
+  it('still catches pieces off screen and ordinary overlaps', () => {
+    expect(layoutProblems([{ name: 'a', x: -20, y: 10, w: 50, h: 20 }], W, H)[0]).toMatch(/^off screen: a/);
+    expect(layoutProblems([{ name: 'a', x: 10, y: 10, w: 50, h: 20 }, { name: 'b', x: 30, y: 15, w: 50, h: 20 }], W, H)[0]).toMatch(/^overlap: a \/ b/);
+    expect(layoutProblems([{ name: 'a', x: 10, y: 10, w: 50, h: 20 }, { name: 'b', x: 70, y: 10, w: 50, h: 20 }], W, H)).toEqual([]);
   });
 });

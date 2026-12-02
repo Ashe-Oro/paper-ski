@@ -5,6 +5,7 @@
 export const THEMES = {
   morning: {
     sky: '#5d9bd6', shadow: '#96a0e0',
+    skyBands: [['#6fabe0', 330, 38], ['#86bbe7', 200, 34], ['#a3cdee', 95, 26]],   // [paper, height of its cut edge above the lens, how far the cut wanders]
     key: '#fff3e0', keyIntensity: 2.7, keyDir: [-0.78, 0.92, 0.5], fill: '#eef0ff', fillIntensity: 0.5, bounceSky: '#f1f3ff', bounceGround: '#cfd6f0', bounce: 0.52,
     ridges: ['#aeb4e4', '#8ea4dc', '#6f8fc9', '#dfe4f3'], caps: ['#f6f4f0', '#eef0f6'],
     cloud: '#f7f5ee', cloudShade: 'rgba(120,140,210,0.18)', clouds: 6,
@@ -12,7 +13,8 @@ export const THEMES = {
     flakes: 0,
   },
   golden: {
-    sky: '#f3a565', shadow: '#8f7ad6',
+    sky: '#ef9a63', shadow: '#8f7ad6',
+    skyBands: [['#f5ae6a', 340, 38], ['#fac27a', 215, 34], ['#fed996', 105, 26]],
     key: '#ffd4a3', keyIntensity: 2.85, keyDir: [-0.86, 0.5, 0.3], fill: '#dccdff', fillIntensity: 0.62, bounceSky: '#ffe6cf', bounceGround: '#b9a6e0', bounce: 0.6,
     ridges: ['#d79fb4', '#b384bd', '#8669b0', '#f6dccb'], caps: ['#ffe6cc', '#f9d3c0'],
     cloud: '#ffd3b4', cloudShade: 'rgba(214,90,110,0.24)', clouds: 5,
@@ -21,6 +23,7 @@ export const THEMES = {
   },
   snowfall: {
     sky: '#9db1d3', shadow: '#9aa6dc',
+    skyBands: [['#aabcda', 320, 36], ['#b9c8e1', 190, 32], ['#cbd6e8', 90, 24]],
     key: '#f1f4ff', keyIntensity: 2.05, keyDir: [-0.7, 1.0, 0.45], fill: '#e9edff', fillIntensity: 0.72, bounceSky: '#f4f6ff', bounceGround: '#c9d1ee', bounce: 0.78,
     ridges: ['#c5cbe8', '#abb8de', '#93a5d0', '#e7eaf5'], caps: ['#f8f8f6', '#f1f3f8'],
     cloud: '#eceef5', cloudShade: 'rgba(110,125,180,0.22)', clouds: 9,

@@ -156,7 +156,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
       const turn = Math.PI * 2, offAxis = Math.abs(s.spinA - Math.round(s.spinA / turn) * turn), spins = Math.abs(Math.round(s.spinA / turn));
       if (s.airTime >= P.minAir) {
         if (offAxis > P.spinSafe && !opts.invincible && !opts.coast && !crashed) wipeout = true;   // came down sideways or backwards
-        else ev.push({ type: 'land', airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins, grabs: s.grabs });
+        else ev.push({ type: 'land', airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins, grabs: s.grabs, grabMask: s.grabMask });
       }
       s.spinA = 0; s.spinV = 0; s.spins = 0; s.grab = ''; s.grabT = 0; s.grabMask = 0; s.grabs = 0;
     }

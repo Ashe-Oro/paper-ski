@@ -6,7 +6,7 @@ import { createGame } from './game/game.js';
 // every kind of event the run can emit, as the game sends it
 const EVENTS = [
   { type: 'count', n: 2 }, { type: 'go' },
-  { type: 'gate', passed: true, smash: false }, { type: 'gate', passed: true, smash: true }, { type: 'gate', passed: false },
+  { type: 'gate', passed: true, smash: false }, { type: 'gate', passed: true, smash: true }, { type: 'gate', passed: false }, { type: 'gate', passed: false, broke: 3 },
   { type: 'nearmiss' }, { type: 'combo', mult: 2 }, { type: 'turbo' }, { type: 'turbofull' }, { type: 'grab', kind: 'mute' },
   { type: 'jump', ramp: false }, { type: 'jump', ramp: true }, { type: 'spin', n: 1 }, { type: 'land', airTime: 1.2 },
   { type: 'edge', dir: 1 }, { type: 'crash' }, { type: 'recover' }, { type: 'finish' },
@@ -36,10 +36,18 @@ describe('arcade sound map', () => {
     expect(sfx.update({ edge: 1, speed: 20, airborne: true }).carve).toBe(0);
     expect(sfx.update({ edge: 0, speed: 26, turbo: true }).turbo).toBe(1); expect(sfx.update({ edge: 1, speed: 26, active: false })).toEqual({ carve: 0, wind: 0, turbo: 0 });
   });
+  it('a miss that breaks a combo is a clack and a thud (not the plain buzz); a pole clip snaps', () => {
+    expect(soundKey({ type: 'gate', passed: false, broke: 3 })).toBe('gate:broken'); expect(soundKey({ type: 'gate', passed: false, broke: 0 })).toBe('gate:miss'); expect(soundKey({ type: 'gate', passed: false })).toBe('gate:miss');
+    expect(soundsFor({ type: 'gate', passed: false, broke: 2 }).map((s) => s[0])).toEqual(['clack', 'thud']);
+    expect(soundsFor({ type: 'gate', passed: false }).map((s) => s[0])).toEqual(['buzz']);
+    expect(soundsFor({ type: 'gate', passed: true, smash: true }).map((s) => s[0])).toContain('snapwood');
+    const sfx = createArcadeSfx(() => null);
+    expect(sfx.event({ type: 'gate', passed: false, broke: 4 })).toEqual(['clack', 'thud']); expect(sfx.calls.thud).toBe(1);
+  });
   it('is silent and safe without an audio context, and counts what was asked for', () => {
     const sfx = createArcadeSfx(() => null);
     for (const e of EVENTS) expect(() => sfx.event(e)).not.toThrow();
-    expect(sfx.calls.clack).toBe(2); expect(sfx.calls.beep).toBe(2); expect(sfx.calls.thump).toBe(1); expect(sfx.calls.roar).toBe(1);
+    expect(sfx.calls.clack).toBe(3); expect(sfx.calls.beep).toBe(2); expect(sfx.calls.thump).toBe(1); expect(sfx.calls.roar).toBe(1);
     expect(sfx.thump(1)).toBe(false);
     sfx.setMuted(true); expect(sfx.muted).toBe(true); expect(sfx.clack()).toBe(false);
   });

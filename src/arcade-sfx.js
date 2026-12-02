@@ -9,8 +9,9 @@ export const EVENT_SOUNDS = {
   count: [['beep', 0]],
   go: [['beep', 1]],
   'gate:pass': [['clack', 0.7], ['sting', 2]],
-  'gate:smash': [['clack', 1.2], ['sting', 3]],
+  'gate:smash': [['clack', 1.2], ['snapwood'], ['sting', 3]],
   'gate:miss': [['buzz']],
+  'gate:broken': [['clack', 1.3], ['thud']],   // a miss that broke a combo: the clack of the gate, then the chain hits the floor
   nearmiss: [['zip', 1.2], ['sting', 2]],
   combo: [['sting', 4]],
   turbo: [['roar']],
@@ -27,7 +28,7 @@ export const EVENT_SOUNDS = {
 };
 /** The key into EVENT_SOUNDS for a game event. */
 export function soundKey(e) {
-  if (e.type === 'gate') return e.passed ? (e.smash ? 'gate:smash' : 'gate:pass') : 'gate:miss';
+  if (e.type === 'gate') return e.passed ? (e.smash ? 'gate:smash' : 'gate:pass') : e.broke > 1 ? 'gate:broken' : 'gate:miss';
   if (e.type === 'jump') return e.ramp ? 'jump:ramp' : 'jump';
   return e.type;
 }
@@ -101,6 +102,10 @@ export function createArcadeSfx(getCtx, getOut = null) {
     swish(n = 1) { return play('swish', (ctx, t) => { const k = 1 + (Math.max(1, n) - 1) * 0.26; hiss(ctx, t, 'bandpass', 700 * k, 3200 * k, 2.2, 0.22, 0.26); tone(ctx, t + 0.08, 'triangle', 660 * k, 990 * k, 0.14, 0.16); }); },
     scrape(power = 1) { return play('scrape', (ctx, t) => { hiss(ctx, t, 'highpass', 2600, 5200, 0.8, 0.16, 0.24 * power); hiss(ctx, t, 'bandpass', 900, 500, 2, 0.1, 0.14 * power); }); },
     hop() { return play('hop', (ctx, t) => { tone(ctx, t, 'triangle', 260, 520, 0.09, 0.12); }); },
+    /** The combo breaks: a dull, falling thud (the chain hits the floor) and a short low rattle after it. */
+    thud() { return play('thud', (ctx, t) => { tone(ctx, t + 0.07, 'sine', 150, 46, 0.26, 0.5); tone(ctx, t + 0.07, 'square', 98, 52, 0.2, 0.11); hiss(ctx, t + 0.07, 'lowpass', 700, 140, 0.8, 0.22, 0.3); tone(ctx, t + 0.24, 'sawtooth', 82, 58, 0.16, 0.08); }); },
+    /** A gate pole snaps: a dry crack and a spray of splinters. */
+    snapwood() { return play('snapwood', (ctx, t) => { hiss(ctx, t, 'highpass', 2600, 5200, 0.9, 0.05, 0.42); tone(ctx, t, 'square', 1500, 420, 0.05, 0.14); hiss(ctx, t + 0.04, 'bandpass', 3400, 1200, 1.6, 0.16, 0.2); }); },
     buzz() { return play('buzz', (ctx, t) => { tone(ctx, t, 'sawtooth', 150, 110, 0.24, 0.13); tone(ctx, t + 0.02, 'square', 104, 78, 0.22, 0.07); }); },
     crash() { return play('crash', (ctx, t) => { hiss(ctx, t, 'lowpass', 2000, 240, 0.8, 0.45, 0.5); tone(ctx, t, 'square', 120, 42, 0.32, 0.18); hiss(ctx, t + 0.12, 'bandpass', 1600, 700, 2, 0.2, 0.2); }); },
     fanfare() { return play('fanfare', (ctx, t) => { [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => tone(ctx, t + i * 0.1, 'triangle', f, f, i === 4 ? 0.5 : 0.18, 0.2)); tone(ctx, t + 0.4, 'square', 523.25, 523.25, 0.5, 0.05); }); },

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, nextGate, GATE_HALF } from './course.js';
-import { createGame, formatTime, finishBonus, comboMult, gradeFor, steerAssist, RULES } from './game.js';
+import { createGame, formatTime, finishBonus, comboMult, gradeFor, gradeInfo, gatesFor, trickLabel, steerAssist, RULES } from './game.js';
 import { createSkier } from './physics.js';
 
 const course = generateCourse(1);
@@ -202,8 +202,28 @@ describe('arcade layer: combo, near misses, turbo', () => {
     expect(gates[2].points).toBeGreaterThanOrEqual((RULES.gatePoints + 2 * RULES.streakPoints) * 2);
     expect(ev.some((e) => e.type === 'combo' && e.mult === 2)).toBe(true);
     const g4 = course.gates[4], wrong = g4.x + (g4.x > course.gates[3].x ? -1 : 1) * (g4.half + 3);
-    while (g.skier.d < g4.d + 1) g.step(DT, seek(g, wrong));
-    expect(g.combo).toBe(0); expect(g.mult).toBe(1);
+    const multBefore = g.mult, streakBefore = g.streak, missEv = [];
+    while (g.skier.d < g4.d + 1) missEv.push(...g.step(DT, seek(g, wrong)));
+    expect(g.combo).toBe(0); expect(g.mult).toBe(1); expect(g.streak).toBe(0);
+    // the miss says what it broke: the multiplier that was lost and the gate streak that ended
+    const miss = missEv.find((e) => e.type === 'gate' && !e.passed);
+    expect(miss).toMatchObject({ passed: false, broke: multBefore, streak: streakBefore, penalty: RULES.missPenalty });
+    expect(streakBefore).toBe(4); expect(g.bestStreak).toBe(4);
+  });
+  it('a miss with no combo running breaks nothing (broke = 0)', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const g0 = course.gates[0], ev = [];
+    while (g.skier.d < g0.d + 1) ev.push(...g.step(DT, seek(g, g0.x + g0.half + 4)));
+    const miss = ev.find((e) => e.type === 'gate');
+    expect(miss.passed).toBe(false); expect(miss.broke).toBe(0); expect(miss.streak).toBe(0);
+  });
+  it('the next clean gate after a miss starts the streak again from 1', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const [g0, g1] = course.gates, ev = [];
+    while (g.skier.d < g0.d + 1) g.step(DT, seek(g, g0.x + g0.half + 4));
+    while (g.skier.d < g1.d + 1) ev.push(...g.step(DT, seek(g, course.lineX(g.skier.d + 9))));
+    const pass = ev.find((e) => e.type === 'gate');
+    expect(pass.passed).toBe(true); expect(pass.streak).toBe(1); expect(g.streak).toBe(1);
   });
   it('a full meter fires turbo on a tuck: faster than a plain tuck, then it runs out', () => {
     const a = createGame(course), b = createGame(course);
@@ -300,6 +320,30 @@ describe('gates are fair', () => {
   });
 });
 
+describe('the pole clip (GATE SMASH)', () => {
+  it('brushing a pole inside the gap is a smash: bonus points, more turbo, and the event names the side', () => {
+    for (const side of [-1, 1]) {
+      const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+      const g0 = course.gates[0];
+      g.teleport(g0.d - 20, g0.x + side * (g0.half - 0.4));
+      const pass = stepFor(g, 3).find((e) => e.type === 'gate');
+      expect(pass).toMatchObject({ passed: true, smash: true, side, streak: 1 });
+      expect(pass.points).toBe(RULES.gatePoints + RULES.smashPoints); expect(g.smashes).toBe(1);
+    }
+    const clean = createGame(course); clean.start(); clean.skipCountdown(); clean.invincible = true;
+    clean.teleport(course.gates[0].d - 20, course.gates[0].x);
+    expect(stepFor(clean, 3).find((e) => e.type === 'gate')).toMatchObject({ passed: true, smash: false }); expect(clean.smashes).toBe(0);
+  });
+  it('the magnet saves a gate you were about to miss as a pole clip: it eases you no further in than the smash zone', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const g0 = course.gates[0];
+    g.teleport(g0.d - 30, g0.x + g0.half + 0.9);                     // lined up outside the pole
+    const pass = stepFor(g, 4).find((e) => e.type === 'gate');
+    expect(pass.passed).toBe(true); expect(pass.smash).toBe(true); expect(g.assisted).toBeGreaterThan(0.5);
+    expect(RULES.assistInner).toBeLessThan(RULES.smashEdge);
+  });
+});
+
 describe('the finish grade', () => {
   it('stamps S / A / B / C by score', () => {
     const [[, s], [, a], [, b]] = RULES.grades, full = { gatesPassed: 20, gates: 20 };
@@ -313,8 +357,53 @@ describe('the finish grade', () => {
     const big = RULES.grades[0][1] * 2;
     expect(gradeFor({ score: big, gatesPassed: 18, gates: 20 })).toBe('S');
     expect(gradeFor({ score: big, gatesPassed: 16, gates: 20 })).toBe('A');
-    expect(gradeFor({ score: big, gatesPassed: 12, gates: 20 })).toBe('B');
+    expect(gradeFor({ score: big, gatesPassed: 14, gates: 20 })).toBe('B');
+    expect(gradeFor({ score: big, gatesPassed: 12, gates: 20 })).toBe('C');
     expect(gradeFor({ score: big, gatesPassed: 4, gates: 20 })).toBe('C');
+  });
+  it('the grade cap: fewer than 15 of 21 gates is never better than a C, whatever the score', () => {
+    const huge = RULES.grades[0][1] * 10;
+    for (let n = 0; n < 15; n++) expect(gradeFor({ score: huge, gatesPassed: n, gates: 21 })).toBe('C');
+    expect(gradeFor({ score: huge, gatesPassed: 15, gates: 21 })).toBe('B');
+    expect(gradeFor({ score: huge, gatesPassed: 17, gates: 21 })).toBe('A');
+    expect(gradeFor({ score: huge, gatesPassed: 19, gates: 21 })).toBe('S');
+    expect(gatesFor('B', 21)).toBe(15); expect(gatesFor('A', 21)).toBe(17); expect(gatesFor('S', 21)).toBe(19); expect(gatesFor('C', 21)).toBe(0);
+    // the card can say why: what the score alone had earned, and how many gates the next stamp up asks for
+    expect(gradeInfo({ score: huge, gatesPassed: 3, gates: 21 })).toEqual({ grade: 'C', byScore: 'S', capped: true, next: 'B', need: 15 });
+    expect(gradeInfo({ score: huge, gatesPassed: 16, gates: 21 })).toMatchObject({ grade: 'B', capped: true, next: 'A', need: 17 });
+    expect(gradeInfo({ score: huge, gatesPassed: 21, gates: 21 })).toMatchObject({ grade: 'S', capped: false, need: 0 });
+    expect(gradeInfo({ score: 10, gatesPassed: 3, gates: 21 })).toMatchObject({ grade: 'C', byScore: 'C', capped: false });
+  });
+  it('a run that skips most gates is stamped C and says so, and only a genuinely higher score is a new best', () => {
+    const play = (g, hit) => {
+      g.start(); g.skipCountdown(); g.invincible = true;
+      let fin = null, guard = 0;
+      while (!fin && guard++ < 120 * 300) {
+        const next = course.gates[g.gateIndex], dodge = next && g.gateIndex >= hit ? next.x + (next.x > 0 ? -1 : 1) * (next.half + 4) : course.lineX(g.skier.d + 9);
+        fin = g.step(DT, { ...seek(g, dodge), tuck: true }).find((e) => e.type === 'finish') || null;
+      }
+      return fin.result;
+    };
+    const g = createGame(course);
+    const first = play(g, 3);
+    expect(first.gatesPassed).toBeLessThan(15); expect(first.grade).toBe('C'); expect(first.first).toBe(true);
+    const clean = play(g, 99);
+    expect(clean.gatesPassed).toBe(course.gates.length); expect(clean.first).toBe(false); expect(clean.isBest).toBe(true); expect(clean.score).toBeGreaterThan(first.score);
+    const again = play(g, 3);
+    expect(again.grade).toBe('C'); expect(again.isBest).toBe(false); expect(again.first).toBe(false);
+  });
+  it('names the best trick of the run for the finish card', () => {
+    expect(trickLabel(0, 0)).toBe(''); expect(trickLabel(2, 0)).toBe('720'); expect(trickLabel(0, 2)).toBe('TAIL GRAB');
+    expect(trickLabel(3, 3)).toBe('1080 MUTE + TAIL GRAB'); expect(trickLabel(1, 1)).toBe('360 MUTE GRAB');
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const p = course.ramps[0]; g.teleport(p.d - 30, p.x); g.skier.speed = 22;
+    let popped = false, landed = null, guard = 0;
+    while (!landed && guard++ < 120 * 12) {
+      const s = g.skier, jump = !popped && !s.airborne && s.d > p.d + p.len - 1.2; if (jump) popped = true;
+      landed = g.step(DT, { jump, steer: s.airborne && s.offRamp ? 1 : 0, tuck: s.airborne && s.airTime > 0.1 && s.airTime < 0.7 }).find((e) => e.type === 'land' && e.airTime > 1) || null;
+    }
+    expect(landed.spins).toBeGreaterThanOrEqual(1); expect(landed.grabMask & 1).toBe(1);
+    expect(g.bestTrick.name).toBe(trickLabel(landed.spins, landed.grabMask)); expect(g.bestTrick.name).toMatch(/^\d+ MUTE GRAB$/);
   });
   it('the result carries the grade and the clear stats the finish card prints', () => {
     const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;

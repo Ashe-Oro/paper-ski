@@ -28,15 +28,21 @@
   .stack .tag:nth-child(1) { transform: rotate(1.2deg); } .stack .tag:nth-child(2) { transform: rotate(-0.8deg); } .stack .tag:nth-child(3) { transform: rotate(0.9deg); }
   #hud-combo { display: none !important; border-color: var(--blue); } #hud-combo.show { display: flex !important; }
   #hud-combo b { color: #274f9e; font-size: 1.5em; flex: 0 0 1.75em; margin-left: 0.35em; text-align: right; transform-origin: 100% 55%; }
+  /* the gate streak rides on the combo tag: "GATE x5 · STREAK" over the word COMBO (clean gates in a row feed the multiplier) */
+  #hud-combo .lab { display: flex; flex-direction: column; align-items: flex-start; gap: 0.08em; line-height: 1; }
+  #hud-combo .streak { font-style: normal; font-family: var(--display); font-size: 0.62em; letter-spacing: 0.05em; color: #fff8e6; background: var(--red); padding: 0.16em 0.5em 0.14em; clip-path: polygon(0 0, 100% 0, calc(100% - 0.35em) 50%, 100% 100%, 0 100%); }
+  #hud-combo .streak:empty { display: none; } #hud-combo .streak.bump { animation: bumpc 0.3s cubic-bezier(0.3, 1.9, 0.5, 1); transform-origin: 0 50%; }
+  /* a missed gate (or a crash) breaks it: the tag goes red, shakes, and is torn off */
+  #hud-combo.broken { display: flex !important; border-color: #8f1710; background-color: #f0a79b; animation: wag 0.4s steps(6); } #hud-combo.broken b { color: #8f1710; font-size: 1.05em; flex-basis: auto; } #hud-combo.broken .streak { background: #4a2f1f; }
   #hud-combo.bump b { animation: bumpc 0.3s cubic-bezier(0.3, 1.9, 0.5, 1); } @keyframes bumpc { from { transform: scale(1.22) rotate(-5deg); } to { transform: none; } }
   #hud-combo[data-mult="4"], #hud-combo[data-mult="5"] { border-color: var(--red); background-color: #ffe9a8; } #hud-combo[data-mult="4"] b, #hud-combo[data-mult="5"] b { color: #b3201a; }
   .tag.bump b { animation: bump 0.35s cubic-bezier(0.3, 1.9, 0.5, 1); } @keyframes bump { from { transform: scale(1.3) rotate(-6deg); } to { transform: none; } }
   .tag.bad { animation: wag 0.4s steps(6); border-color: #8f1710; } @keyframes wag { 0%, 100% { translate: 0 0; } 25% { translate: -0.35em 0; } 75% { translate: 0.35em 0; } }
   #turbo { position: absolute; left: 50%; bottom: max(0.9em, env(safe-area-inset-bottom)); transform: translateX(-50%) rotate(-0.8deg); display: flex; align-items: center; gap: 0.6em;
-    padding: 0.4em 1em 0.4em 0.8em; border-width: 0.3em; border-color: var(--blue); font-size: 1.5em;
+    padding: 0.32em 1em 0.32em 0.8em; border-width: 0.3em; border-color: var(--blue); font-size: 1.5em;
     clip-path: polygon(0 8%, 3% 0, 97% 0, 100% 10%, 100% 90%, 97% 100%, 3% 100%, 0 92%); }
   #turbo span { font-family: var(--display); color: var(--blue); letter-spacing: 0.06em; font-size: 1.15em; }
-  #turbo .bar { position: relative; width: 15em; height: 1.6em; background: #d9ceb6; border: 0.16em solid #4a2f1f; overflow: hidden; }
+  #turbo .bar { position: relative; width: 15em; height: 1.3em; background: #d9ceb6; border: 0.16em solid #4a2f1f; overflow: hidden; }
   #turbo .bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(20% - 0.14em), #6a4a34 calc(20% - 0.14em) 20%); }
   #turbo .bar i { display: block; height: 100%; width: 0; background: repeating-linear-gradient(115deg, #ffc21f 0 0.8em, #f0701c 0.8em 1.6em); transition: width 0.18s cubic-bezier(0.3, 1.6, 0.5, 1); }
   #turbo.full { border-color: var(--red); animation: pulse 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) infinite alternate; } #turbo.full span { color: var(--red); }
@@ -44,27 +50,27 @@
   #turbo.on { border-color: var(--red); animation: pulse 0.16s steps(2) infinite alternate; } #turbo.on span { color: var(--red); }
   #turbo.on .bar i { background: repeating-linear-gradient(115deg, #d6453a 0 0.8em, #ffd23f 0.8em 1.6em); }
   @keyframes pulse { from { transform: translateX(-50%) rotate(-0.8deg) scale(1); } to { transform: translateX(-50%) rotate(0.8deg) scale(1.06); } }
-  /* the "TURBO is ready" prompt card: slapped ON the gauge when the meter fills (the bar under it is full anyway), with
-     a fuse that burns down to the auto-fire. It never takes more of the frame than the gauge does: the skier stays clear.
-     The how-to hint sits above the gauge. */
-  #lowstack { position: absolute; left: 50%; bottom: 6.6em; transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 0.7em; }
-  #turbo-prompt { position: absolute; left: 50%; bottom: 1.25em; translate: -50% 0; display: none; font-family: var(--display); font-size: 2.05em; line-height: 1; white-space: nowrap; rotate: -2.5deg; filter: drop-shadow(0.08em 0.11em 0 var(--shadow)); }
+  /* the "TURBO is ready" prompt card is DOCKED ABOVE the gauge (never on it: the gauge and its label stay readable),
+     a clear gap over the gauge's top edge, and it is a low strip that fits between the gauge and the skier's skis. It
+     has a fuse that burns down to the auto-fire. The how-to hint stacks above it, so the two can never collide. */
+  #lowstack { position: absolute; left: 50%; bottom: calc(5.7em + 20px); transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 0.6em; }
+  #turbo-prompt { position: relative; display: none; font-family: var(--display); font-size: 1.42em; line-height: 1; white-space: nowrap; rotate: -1deg; filter: drop-shadow(0.08em 0.11em 0 var(--shadow)); }
   #turbo-prompt.show { display: block; animation: slam 0.24s cubic-bezier(0.3, 1.5, 0.5, 1) both, throb 0.36s steps(3) 0.24s infinite alternate; }
   #turbo-prompt .under, #turbo-prompt .face { clip-path: polygon(0 16%, 6% 0, 14% 12%, 25% 0, 37% 11%, 50% 0, 63% 11%, 75% 0, 86% 12%, 94% 0, 100% 16%, 97% 50%, 100% 84%, 93% 100%, 84% 89%, 72% 100%, 60% 90%, 48% 100%, 36% 90%, 24% 100%, 13% 89%, 5% 100%, 0 84%, 3% 50%); }
-  #turbo-prompt .under { position: absolute; inset: -0.2em -0.34em; background: #ffd23f; rotate: 2deg; translate: 0.08em 0.08em; }
-  #turbo-prompt .face { position: relative; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 0.5em; padding: 0.26em 1em 0.3em; background: #c8362c var(--sheet, none); background-blend-mode: multiply; color: #fff8e6; }
-  #turbo-prompt b { letter-spacing: 0.04em; text-shadow: 0.05em 0.06em 0 #6e150e; } #turbo-prompt small { font-size: 0.46em; letter-spacing: 0.06em; color: #ffe9a8; }
-  #turbo-prompt .fuse { grid-column: 1 / 3; display: block; height: 0.16em; margin-top: 0.14em; background: #6e150e; } #turbo-prompt .fuse i { display: block; height: 100%; width: 100%; background: #ffd23f; }
-  @keyframes throb { from { scale: 1; } to { scale: 1.09; } }
+  #turbo-prompt .under { position: absolute; inset: -0.14em -0.3em; background: #ffd23f; rotate: 1.2deg; translate: 0.06em 0.06em; }
+  #turbo-prompt .face { position: relative; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 0.5em; padding: 0.22em 1em 0.24em; background: #c8362c var(--sheet, none); background-blend-mode: multiply; color: #fff8e6; }
+  #turbo-prompt b { letter-spacing: 0.04em; text-shadow: 0.05em 0.06em 0 #6e150e; } #turbo-prompt small { font-size: 0.56em; letter-spacing: 0.06em; color: #ffe9a8; }
+  #turbo-prompt .fuse { grid-column: 1 / 3; display: block; height: 0.16em; margin-top: 0.12em; background: #6e150e; } #turbo-prompt .fuse i { display: block; height: 100%; width: 100%; background: #ffd23f; }
+  @keyframes throb { from { scale: 1; } to { scale: 1.045; } }
   #hud[data-phase="title"] #lowstack, #hud[data-phase="finished"] #lowstack, #hud[data-phase="countdown"] #lowstack,
   #hud[data-phase="title"] #turbo-prompt, #hud[data-phase="finished"] #turbo-prompt, #hud[data-phase="countdown"] #turbo-prompt { visibility: hidden; }
-  body.touch #lowstack { bottom: 1.2em; } body.touch #turbo-prompt { bottom: auto; top: 0.9em; font-size: 1.3em; }
+  body.touch #lowstack { bottom: 1.2em; } body.touch #turbo-prompt { font-size: 1.2em; }
   #hud[data-phase="title"] #turbo, #hud[data-phase="finished"] #turbo, #hud[data-phase="countdown"] #turbo { visibility: hidden; }
   body.touch #turbo { bottom: auto; top: max(0.9em, env(safe-area-inset-top)); font-size: 0.95em; }
   /* a phone held upright: the gauge (and its prompt) sit above the touch buttons, clear of the tags along the top */
   @media (orientation: portrait) {
-    body.touch #turbo { top: auto; bottom: 9.4em; } body.touch #turbo-prompt { top: auto; bottom: 7.1em; }
-    body.touch #lowstack { bottom: 14.6em; }
+    body.touch #turbo { top: auto; bottom: 9.4em; }
+    body.touch #lowstack { bottom: calc(12em + 20px); }
   }
   /* the hero callout: ONE chunky cut-paper card at a quarter of the screen's height. It slams in with an overshoot and
      a tilt and folds away; crisp offsets only (never a blur, never a fade) */
@@ -77,7 +83,7 @@
   .hero .under { position: absolute; inset: -0.16em -0.3em; background: var(--under); rotate: 2.4deg; translate: 0.1em 0.09em; }
   .hero .face { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.04em; padding: 0.2em 0.95em 0.22em; background: var(--face) var(--sheet, none); background-blend-mode: multiply; color: var(--ink); }
   .hero b { letter-spacing: 0.03em; text-shadow: 0.045em 0.055em 0 var(--edge); } .hero small { font-size: 0.5em; letter-spacing: 0.05em; text-shadow: 0.05em 0.06em 0 var(--edge); }
-  .hero.k-miss { --hero-size: 2.3em; } .hero.k-combo { --hero-size: 2.7em; } .hero.k-crash, .hero.k-air, .hero.k-turbo { --hero-size: 3.9em; } .hero.k-near { --hero-size: 3.45em; } .hero.k-grab { --hero-size: 3.1em; }
+  .hero.k-miss { --hero-size: 2.3em; } .hero.k-broken { --hero-size: 3.3em; animation: hero-slam 0.22s ease-out both, judder 0.36s steps(6) 0.2s; } .hero.k-combo { --hero-size: 2.7em; } .hero.k-crash, .hero.k-air, .hero.k-turbo { --hero-size: 3.9em; } .hero.k-near { --hero-size: 3.45em; } .hero.k-grab { --hero-size: 3.1em; }
   .hero.k-near { animation: hero-slam 0.2s ease-out both, judder 0.3s steps(5) 0.18s; }
   .hero.k-crash { animation: hero-slam 0.24s ease-out both, judder 0.36s steps(6) 0.2s; }
   .hero.out { animation: fold 0.16s ease-in both; }
@@ -134,11 +140,15 @@
   .go { margin: 0.4em 0 0.3em; font-family: var(--display); font-size: 1.25em; color: var(--red); animation: nod 1.2s ease-in-out infinite; }
   .tiny { margin: 0.2em 0 0; font-size: 0.72em; color: #8a6a54; }
   @keyframes nod { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1.2deg); } }
-  #finish { width: min(36em, 94vw); padding: 1em 1.6em 0.9em; } #f-run { margin: 0.15em 0 0; font-size: 0.8em; } #finish.thud { animation: thud 0.22s steps(4); }
+  #finish { width: min(36em, 94vw); padding: 1em 1.6em 0.9em; }
+  /* the finish card waits a third of a second: the camera has stepped aside by then and the skier stands clear of it */
+  #finish.show { transition: transform 0.6s cubic-bezier(0.3, 1.7, 0.5, 1) 0.35s, visibility 0s 0.35s; }
+  #finish td small { font-family: var(--font); font-size: 0.62em; letter-spacing: 0.06em; color: #7a5a44; margin-right: 0.7em; } #finish tr.cap td { color: #b3201a; } #finish tr.cap td small { color: #b3201a; }
+  .tip { display: none; margin: 0.1em 0 0.25em; font-family: var(--display); font-size: 0.82em; letter-spacing: 0.05em; color: #b3201a; } .tip.on { display: block; } #f-run { margin: 0.15em 0 0; font-size: 0.8em; } #finish.thud { animation: thud 0.22s steps(4); }
   @keyframes thud { 0%, 100% { translate: 0 0; } 30% { translate: 0.12em 0.2em; } 60% { translate: -0.08em -0.06em; } }
   #finish table { margin: 0.45em auto 0.4em; border-collapse: collapse; font-size: 1.12em; min-width: 82%; perspective: 30em; }
   #finish tr { transform-origin: 50% 0; transform: rotateX(-90deg); visibility: hidden; } #finish tr.in { visibility: visible; transform: none; transition: transform 0.2s cubic-bezier(0.3, 1.9, 0.5, 1); }
-  #finish td { padding: 0.17em 0.5em; text-align: left; border-bottom: 0.09em dashed rgba(106, 74, 52, 0.45); color: #5a3d2c; letter-spacing: 0.03em; }
+  #finish td { white-space: nowrap; padding: 0.17em 0.5em; text-align: left; border-bottom: 0.09em dashed rgba(106, 74, 52, 0.45); color: #5a3d2c; letter-spacing: 0.03em; }
   #finish .total td { font-size: 1.35em; color: #b3201a; border-bottom: 0.12em solid #b3201a; } #finish .total td:last-child { font-size: 1.6em; }
   .stamp { position: absolute; right: -1.5em; top: -0.9em; width: 6.6em; height: 6.6em; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--display); color: #fff8e6;
     background: #c8362c var(--sheet, none); background-blend-mode: multiply; border: 0.28em solid #fff8e6; outline: 0.22em solid #c8362c; box-shadow: 0.3em 0.4em 0 var(--shadow); rotate: 11deg; visibility: hidden;
