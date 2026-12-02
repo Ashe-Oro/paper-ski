@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse, centreX, EDGE, HALF_W } from './course.js';
+import { generateCourse, centreX, railX, EDGE, HALF_W } from './course.js';
 import { createSkier, stepSkier, airPoints, trickPoints, grabName, PHYS, GRAB_POINTS, kmh } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
-const run = (s, input, seconds, opts = { invincible: true }) => {
+const groomer = { ...course, ramps: [], rails: [], railCells: undefined, rampCells: new Map(), mogulCells: new Map(), obstacleCells: new Map() };
+const run = (s, input, seconds, opts = { invincible: true }, terrain = course) => {
   const events = [];
-  for (let t = 0; t < seconds; t += DT) { events.push(...stepSkier(s, { ...input, jump: input.jump && t === 0 }, course, DT, opts)); }
+  for (let t = 0; t < seconds; t += DT) { events.push(...stepSkier(s, { ...input, jump: input.jump && t === 0 }, terrain, DT, opts)); }
   return events;
 };
 
@@ -16,13 +17,13 @@ describe('skier physics', () => {
     expect(s.d).toBeGreaterThan(100);
     expect(s.speed).toBeGreaterThan(17.5); expect(s.speed).toBeLessThan(20);
   });
-  it('is fast: cruising reads 70-90 km/h, a tuck passes 25 m/s (about 110 km/h), turbo about 140', () => {
+  it('cruises at 70–90 km/h, tucks past 160 and turbos past 195', () => {
     const a = createSkier(20), b = createSkier(20), c = createSkier(20);
-    run(a, {}, 8); run(b, { tuck: true }, 8);
+    run(a, {}, 8, {}, groomer); run(b, { tuck: true }, 8, {}, groomer);
     expect(kmh(a.speed)).toBeGreaterThanOrEqual(70); expect(kmh(a.speed)).toBeLessThanOrEqual(90);
-    expect(b.speed).toBeGreaterThan(25); expect(kmh(b.speed)).toBeGreaterThan(104); expect(kmh(b.speed)).toBeLessThan(120);
-    run(c, { tuck: true }, 6); c.turboT = PHYS.turboTime; c.speed += PHYS.turboKick; run(c, { tuck: true }, PHYS.turboTime - 0.05);
-    expect(kmh(c.speed)).toBeGreaterThan(132); expect(kmh(c.speed)).toBeLessThan(155);
+    expect(kmh(b.speed)).toBeGreaterThan(160); expect(kmh(b.speed)).toBeLessThan(175);
+    run(c, { tuck: true }, 6, {}, groomer); c.turboT = PHYS.turboTime; c.speed += PHYS.turboKick; run(c, { tuck: true }, PHYS.turboTime - 0.05, {}, groomer);
+    expect(kmh(c.speed)).toBeGreaterThan(195); expect(kmh(c.speed)).toBeLessThan(210);
     // and it gets there quickly: 60 km/h on the dial within 2.5 s of the start
     const d = createSkier(20); run(d, {}, 2.5); expect(kmh(d.speed)).toBeGreaterThan(60);
   });
@@ -148,11 +149,11 @@ describe('big air and the spin trick', () => {
   it('holding all the way down still squares up for the landing (no unfair wipeout)', () => {
     for (const v of [10, 14, 18, 22, 26]) { const r = fly(() => 1, {}, v); expect(r.crash).toBeUndefined(); expect(r.land.spins).toBeGreaterThanOrEqual(1); }
   });
-  it('a flat hop never spins, so carving through a hop is safe', () => {
+  it('a steer held through a flat hop spins and squares up for the landing', () => {
     const s = createSkier(30); s.speed = 14;
     const ev = run(s, { jump: true, steer: 1 }, 1.5, {});
-    expect(ev.some((e) => e.type === 'spin' || e.type === 'crash')).toBe(false);
-    expect(ev.find((e) => e.type === 'land').spins).toBe(0);
+    expect(ev.some((e) => e.type === 'crash')).toBe(false);
+    expect(ev.find((e) => e.type === 'land').spins).toBe(1);
   });
   it('Space just after rolling off the lip still pops the jump', () => {
     const s = createSkier(p.d - 12, p.x); s.speed = 18; let late = false, land = null, lipAt = null;
@@ -188,10 +189,17 @@ describe('big air and the spin trick', () => {
     expect(airPoints(1.8, true, true, 0, 1) - airPoints(1.8, true, true, 0, 0)).toBe(GRAB_POINTS);
     expect(grabName('mute')).toBe('MUTE GRAB!'); expect(grabName('tail')).toBe('TAIL GRAB!');
   });
-  it('a flat hop has no grab: Up and Down are still tuck and brake there', () => {
+  it('Up alone keeps its original tuck shortcut on a flat hop', () => {
     const s = createSkier(30); s.speed = 14;
     const ev = run(s, { jump: true, tuck: true }, 1.5, {});
     expect(ev.some((e) => e.type === 'grab')).toBe(false);
+  });
+  it('the touch tail-grab control works on flat air and releases on landing', () => {
+    const s = createSkier(); s.speed = 14;
+    const ev = run(s, { jump: true, grab: 'tail' }, 1.0, {}, groomer);
+    expect(ev.find((e) => e.type === 'grab')).toMatchObject({ kind: 'tail', n: 1 });
+    expect(ev.find((e) => e.type === 'land')).toMatchObject({ grabs: 1, grabMask: 2 });
+    expect(s.grab).toBe(''); expect(s.airborne).toBe(false); expect(s.rail).toBeNull();
   });
   it('trick points grow with every extra turn', () => {
     expect(trickPoints(0)).toBe(0); expect(trickPoints(1)).toBe(250); expect(trickPoints(2)).toBe(750); expect(trickPoints(3)).toBe(1500);
@@ -219,5 +227,71 @@ describe('air points', () => {
     expect(airPoints(1.0, true, false)).toBe(150);
     expect(airPoints(1.0, true, true)).toBe(250);
     expect(airPoints(1.0, true, true, 2)).toBe(250 + trickPoints(2));
+  });
+});
+
+describe('park features and landing forgiveness', () => {
+  const rail = { x: 0, endX: 2, d: 12, len: 40, h: 0.85, kind: 'origami' };
+  const park = { ...groomer, rails: [rail] };
+
+  it('surges from cruising speed on the first second of tuck', () => {
+    const s = createSkier(); s.speed = 19;
+    run(s, { tuck: true }, 1, {}, groomer);
+    expect(s.speed).toBeGreaterThan(29);
+  });
+
+  it('magnetizes a ride-in, settles onto the sloped rail and boosts off the end', () => {
+    const s = createSkier(11.95, 2); s.speed = 16;
+    const entry = stepSkier(s, {}, park, DT);
+    expect(entry).toContainEqual({ type: 'grind', name: '50-50', rail });
+    expect(s.x).toBeCloseTo(2); // the first step keeps the arrival position
+    run(s, {}, 0.42, {}, park);
+    expect(s.x).toBeCloseTo(railX(rail, s.d), 2);
+    expect(s.ground).toBeCloseTo(rail.h, 2);
+    let pop, before;
+    for (let i = 0; i < 500 && !pop; i++) {
+      before = s.speed; pop = stepSkier(s, {}, park, DT).find((e) => e.type === 'railpop');
+    }
+    expect(pop.distance).toBeGreaterThan(rail.len - 0.2);
+    expect(s.speed - before).toBeGreaterThan(5); expect(s.boostT).toBeGreaterThan(0);
+    expect(s.airborne).toBe(true); expect(s.rail).toBeNull();
+  });
+
+  it('Space pops a log early and it cannot immediately re-catch the skier', () => {
+    const log = { ...rail, kind: 'log', len: 95 };
+    const course = { ...park, rails: [log] }, s = createSkier(12, 0);
+    s.speed = 15;
+    expect(stepSkier(s, {}, course, DT)).toContainEqual({ type: 'grind', name: 'LOG RIDE', rail: log });
+    const out = stepSkier(s, { jump: true }, course, DT);
+    expect(out.find((e) => e.type === 'railpop')).toMatchObject({ boosted: true });
+    expect(s.speed).toBeGreaterThan(20); expect(s.airborne).toBe(true);
+    const after = run(s, {}, 1.5, {}, course);
+    expect(s.d).toBeLessThan(log.d + log.len); expect(s.airborne).toBe(false);
+    expect(after.some((e) => e.type === 'grind')).toBe(false);
+  });
+
+  it('catches a sideways descending skier even outside the deck and lets high fliers pass over', () => {
+    const s = createSkier(13, 2.6);
+    Object.assign(s, { airborne: true, airTime: 0.5, air: 3.5, vy: -2, speed: 12, spinA: Math.PI / 2 });
+    expect(stepSkier(s, {}, park, DT)).toEqual([]);
+    s.air = 1.17;
+    const landed = stepSkier(s, {}, park, DT);
+    expect(landed.find((e) => e.type === 'land')).toMatchObject({ onRail: true });
+    expect(landed.find((e) => e.type === 'grind')).toMatchObject({ name: 'BOARDSLIDE' });
+    expect(s.crashT).toBe(0);
+  });
+
+  it('lands forward or switch within a forgiving angle and bails broadside or inverted', () => {
+    const land = (spinA, flipA) => {
+      const s = createSkier();
+      Object.assign(s, { air: 0.015, airborne: true, airTime: 0.7, vy: -4, spinA, flipA });
+      return stepSkier(s, {}, groomer, DT);
+    };
+    for (const angle of [0, Math.PI / 4, Math.PI, Math.PI * 1.25]) {
+      expect(land(angle, 0).some((e) => e.type === 'land')).toBe(true);
+    }
+    expect(land(Math.PI / 2, 0).some((e) => e.wipeout)).toBe(true);
+    expect(land(0, Math.PI).some((e) => e.wipeout)).toBe(true);
+    expect(land(0, Math.PI * 1.85).find((e) => e.type === 'land').flips).toBe(1);
   });
 });

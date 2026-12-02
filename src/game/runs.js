@@ -1,5 +1,7 @@
 // Paper Ski: the three runs on the run-select card. Pure data (runs.test.js). Each run is its own course (seed), its
 // own meander (shape, see course.js SHAPES) and its own light (themes.js paints it). Bests are kept per run.
+import { normalizeSeed } from './course.js';
+
 export const RUNS = [
   { id: 1, name: 'MORNING GLORY', seed: 1, shape: 1, light: 'morning', blurb: 'crisp morning' },
   { id: 2, name: 'GOLDEN GULCH', seed: 2, shape: 2, light: 'golden', blurb: 'golden hour' },
@@ -10,8 +12,8 @@ export const LIGHTS = ['morning', 'golden', 'snowfall'];
 /** The run for an id (1..3); anything else is run 1. */
 export function runById(id) { return RUNS.find((r) => r.id === Number(id)) || RUNS[0]; }
 
-/** Where a run's best is kept (the key round 1 already used for seed 1: old bests carry over). */
-export const bestKey = (seed) => `paper-ski-best-v1-${seed}`;
+/** Course-length-specific records. Previous short-course scores and times remain in storage. */
+export const bestKey = (seed) => `paper-ski-best-v1.5-${seed}`;
 
 /**
  * What the page should load: ?run=2 picks a run; ?seed= and ?light= override its course and its light (review shots).
@@ -21,9 +23,9 @@ export const bestKey = (seed) => `paper-ski-best-v1-${seed}`;
 export function pickRun(params, lastRun = null) {
   const test = params.get('test') === '1';
   const run = runById(params.get('run') || (test ? 1 : lastRun) || 1);
-  const seed = Number(params.get('seed')) || run.seed;
+  const seed = normalizeSeed(params.get('seed'), run.seed);
   const light = LIGHTS.includes(params.get('light')) ? params.get('light') : run.light;
-  return { ...run, seed, light, shape: Number(params.get('seed')) ? (RUNS.find((r) => r.seed === seed)?.shape || 1) : run.shape };
+  return { ...run, seed, light, shape: RUNS.find((r) => r.seed === seed)?.shape ?? 1 };
 }
 
 /** Step the selection left or right, wrapping. */

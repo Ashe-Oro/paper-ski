@@ -56,6 +56,18 @@ describe('what each event says', () => {
     expect(calloutFor({ type: 'land', big: true, points: 900, spins: 1, grabs: 2, mult: 1 }).hero.sub).toBe('+900 · 360 · 2 GRABS');
     expect(calloutFor({ type: 'turbofull' })).toEqual({ hero: null, chips: [] });
   });
+  it('prints the name of the rail trick and keeps its boosted exit on the points strip', () => {
+    for (const name of ['50-50', 'BOARDSLIDE', 'LOG RIDE']) {
+      expect(calloutFor({ type: 'grind', name, points: 200 })).toEqual({ hero: { kind: 'grind', text: name, sub: 'GRIND · +200' }, chips: [] });
+    }
+    expect(calloutFor({ type: 'railpop', points: 450, boosted: true })).toEqual({ hero: null, chips: [{ kind: 'boost', text: '+450 RAIL POP · BOOST' }] });
+  });
+  it('calls completed front flips and signals earned boosts on landings and close calls', () => {
+    expect(calloutFor({ type: 'flip', n: 1 }).hero.text).toBe('FRONT FLIP!');
+    expect(calloutFor({ type: 'flip', n: 2 }).hero.text).toBe('FRONT FLIP x2');
+    expect(calloutFor({ type: 'land', points: 1800, big: true, boosted: true }).chips).toEqual([{ kind: 'boost', text: '+1,800 CLEAN LANDING · BOOST' }]);
+    expect(calloutFor({ type: 'nearmiss', points: 200, boosted: true }).hero.sub).toBe('+200 · BOOST');
+  });
   it('points go to the strip; the combo is said once: the strip for x2, the big card (not the strip) from x3 up', () => {
     expect(calloutFor({ type: 'combo', mult: 2 })).toEqual({ hero: null, chips: [{ kind: 'combo', text: 'COMBO x2' }] });
     expect(calloutFor({ type: 'combo', mult: 3 })).toEqual({ hero: { kind: 'combo', text: 'COMBO x3', sub: '' }, chips: [] });

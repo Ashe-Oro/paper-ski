@@ -11,6 +11,7 @@ export const HERO = {
   air: { face: '#fff8e6', ink: '#b3201a', under: '#c8362c', edge: '#ffd9a8', pri: 5 },     // BIG AIR!
   spin: { face: '#274f9e', ink: '#fff8e6', under: '#ffd23f', edge: '#10224f', pri: 4 },    // 360! 720!
   grab: { face: '#7a3a9e', ink: '#fff8e6', under: '#ffd23f', edge: '#34124a', pri: 4 },    // MUTE GRAB! TAIL GRAB!
+  grind: { face: '#176456', ink: '#fff8e6', under: '#ffd23f', edge: '#153e36', pri: 5 },
   turbo: { face: '#ee7a2b', ink: '#33160a', under: '#ffd23f', edge: '#ffc48a', pri: 6 },   // TURBO!
   combo: { face: '#274f9e', ink: '#ffe14a', under: '#fff8e6', edge: '#10224f', pri: 2 },   // COMBO x3
   crash: { face: '#ffd23f', ink: '#8f1710', under: '#c8362c', edge: '#fff3c4', pri: 9 },   // CRASH! WIPEOUT!
@@ -23,6 +24,7 @@ export const CHIP = {
   blue: { face: '#fff8e6', ink: '#4a2f1f', tab: '#274f9e' },
   gold: { face: '#fff8e6', ink: '#4a2f1f', tab: '#e9a920' },
   air: { face: '#ffe9a8', ink: '#7a1a12', tab: '#c8362c' },
+  boost: { face: '#ffe4aa', ink: '#71321d', tab: '#c74621' },
   combo: { face: '#274f9e', ink: '#fff8e6', tab: '#ffd23f' },
   bad: { face: '#4a2f1f', ink: '#ffd9cf', tab: '#c8362c' },
 };
@@ -56,7 +58,13 @@ export function calloutFor(e) {
     }
   } else if (e.type === 'nearmiss') {
     // two shaves in a row (the gap between a pair of pines): THREADED!
-    out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
+    out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}${e.boosted ? ' · BOOST' : ''}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
+  } else if (e.type === 'grind') {
+    out.hero = { kind: 'grind', text: e.name, sub: `GRIND · +${fmt(e.points)}` };
+  } else if (e.type === 'railpop') {
+    out.chips.push({ kind: 'boost', text: `+${fmt(e.points)} RAIL POP · BOOST` });
+  } else if (e.type === 'flip') {
+    out.hero = { kind: 'spin', text: e.n > 1 ? `FRONT FLIP x${e.n}` : 'FRONT FLIP!', sub: '' };
   } else if (e.type === 'combo') {
     // said once: the big card from x3 up (the combo tag under the score keeps the count), the strip only for x2
     if (e.mult >= 3) out.hero = { kind: 'combo', text: `COMBO x${e.mult}`, sub: '' }; else out.chips.push({ kind: 'combo', text: `COMBO x${e.mult}` });
@@ -65,7 +73,9 @@ export function calloutFor(e) {
   else if (e.type === 'grab') out.hero = { kind: 'grab', text: e.kind === 'tail' ? 'TAIL GRAB!' : 'MUTE GRAB!', sub: e.points ? `+${fmt(e.points)}` : '' };
   else if (e.type === 'land') {
     if (e.big) out.hero = { kind: 'air', text: 'BIG AIR!', sub: e.points > 0 ? `+${fmt(e.points)}${e.spins ? ` · ${e.spins * 360}` : ''}${e.grabs ? ` · ${e.grabs > 1 ? `${e.grabs} GRABS` : 'GRAB'}` : ''}` : '' };
-    if (e.points > 0) out.chips.push({ kind: 'air', text: `+${fmt(e.points)} AIR${e.mult > 1 ? ` x${e.mult}` : ''}` });
+    if (e.points > 0) out.chips.push(e.boosted
+      ? { kind: 'boost', text: `+${fmt(e.points)} CLEAN LANDING · BOOST` }
+      : { kind: 'air', text: `+${fmt(e.points)} AIR${e.mult > 1 ? ` x${e.mult}` : ''}` });
   } else if (e.type === 'crash') {
     out.hero = { kind: 'crash', text: e.wipeout ? 'WIPEOUT!' : 'CRASH!', sub: 'COMBO LOST' };
     if (e.bailed > 0) out.chips.push({ kind: 'bad', text: `-${fmt(e.bailed)} BAILED` });

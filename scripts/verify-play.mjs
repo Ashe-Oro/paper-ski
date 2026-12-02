@@ -1,154 +1,156 @@
 #!/usr/bin/env node
-// Headless verification of the built game (dist/). Usage: node scripts/verify-play.mjs <outdir>
-// Serves dist/ with vite preview, drives the controls through window.__game, checks zero console/page errors,
-// checks the no-blur lens contract, measures top/middle/bottom sharpness, captures 5 screenshots. Exit 1 on any failure.
-import { chromium } from 'playwright';
-import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+// Verify the production build with real keyboard events. The harness lines up features and
+// stops on precise physics steps so the same checks work on a software-rendered frame.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { withGamePage, freezeWhen } from './review-game.mjs';
 
-const OUT = resolve(process.argv[2] || 'agent-logs/verify');
-mkdirSync(OUT, { recursive: true });
-const PORT = 4300 + Math.floor(Math.random() * 600);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const results = { checks: [], errors: [], screenshots: [], sharpness: {}, startedAt: new Date().toISOString() };
-const check = (name, ok, detail = '') => { results.checks.push({ name, ok: !!ok, detail: String(detail) }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail}`); };
-
-if (!existsSync('dist/index.html')) { console.error('dist/index.html missing: run npm run build first'); process.exit(1); }
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore', detached: true });
-let browser;
-const finish = async (code) => {
-  results.finishedAt = new Date().toISOString();
-  results.passed = code === 0;
-  writeFileSync(`${OUT}/verify-results.json`, JSON.stringify(results, null, 2));
-  try { await browser?.close(); } catch {}
-  try { process.kill(-server.pid, 'SIGTERM'); } catch {}
-  process.exit(code);
-};
-const hardTimer = setTimeout(() => { check('verification finished within 6 min', false); finish(1); }, 360000);
+const out = resolve(process.argv[2] || 'agent-logs/verify');
+mkdirSync(out, { recursive: true });
+const results = { checks: [], errors: [], screenshots: [], startedAt: new Date().toISOString() };
+function check(name, ok, detail) {
+  results.checks.push({ name, ok: !!ok, detail });
+  console.log(ok ? 'PASS' : 'FAIL', name, detail ?? '');
+}
 
 try {
-  for (let i = 0; i < 60; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/`); if (r.ok) break; } catch {} await sleep(500); }
-  browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  page.on('console', (m) => { if (m.type() === 'error') results.errors.push(`console: ${m.text()}`); });
-  page.on('pageerror', (e) => results.errors.push(`pageerror: ${e.message}`));
-  page.on('requestfailed', (r) => { if (!r.url().includes('favicon')) results.errors.push(`requestfailed: ${r.url()}`); });
-  const t0 = Date.now();
-  await page.goto(`http://127.0.0.1:${PORT}/?test=1`, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.__game && window.__game.ready === true, null, { timeout: 90000 }).catch(() => {});
-  const ready = await page.evaluate(() => !!(window.__game && window.__game.ready));
-  check('game ready (window.__game.ready)', ready, `${((Date.now() - t0) / 1000).toFixed(1)}s`);
-  if (!ready) { await page.screenshot({ path: `${OUT}/title.png` }); await finish(1); }
-  const S = () => page.evaluate(() => window.__game.state());
-  const shot = async (name) => { await sleep(120); await page.screenshot({ path: `${OUT}/${name}` }); results.screenshots.push(`${OUT}/${name}`); };
+  await withGamePage(async page => {
+    const state = () => page.evaluate(() => window.__game.state());
+    const camera = () => page.evaluate(() => window.__game.camera());
+    const shot = async name => {
+      const path = resolve(out, name + '.png');
+      await page.screenshot({ path });
+      results.screenshots.push(path);
+    };
+    const advance = async seconds => {
+      const until = await page.evaluate(t => window.__game.debug.game.runTime + t, seconds);
+      await freezeWhen(page, 'g.runTime >= ' + until);
+    };
+    const hold = async (key, seconds) => {
+      await page.keyboard.down(key);
+      await advance(seconds);
+      await page.keyboard.up(key);
+      return state();
+    };
 
-  check('title phase', (await S()).phase === 'title', (await S()).phase);
-  await shot('title.png');
+    check('game ready on title', (await state()).phase === 'title');
+    await shot('title');
+    const lens = await page.evaluate(() => window.__game.lens());
+    check('full-frame crisp lens', lens.maxBlur === 0 && lens.vignette === 0 && lens.blurPasses === 0, lens);
+    await page.keyboard.press('Enter');
+    check('Enter starts countdown', (await state()).phase === 'countdown');
+    await page.evaluate(() => {
+      const d = window.__game.debug;
+      d.freeze(true); d.skipCountdown(); d.teleport(8);
+    });
+    check('run phase after start', (await state()).phase === 'run');
 
-  const lens = await page.evaluate(() => window.__game.lens());
-  check('no blur: lens contract maxBlur=0 vignette=0 blurPasses=0', lens && lens.maxBlur === 0 && lens.vignette === 0 && lens.blurPasses === 0, JSON.stringify(lens));
+    const before = await state();
+    const right = await hold('ArrowRight', 0.9);
+    const camRight = await camera();
+    await shot('carving');
+    const left = await hold('ArrowLeft', 1.45);
+    const camLeft = await camera();
+    check('Right and Left carve in opposite directions', right.steer > 0 && right.x > before.x + 0.3 && left.steer < 0 && left.x < right.x - 0.3);
+    check('D steers right', (await hold('d', 0.55)).steer > 0);
+    check('A steers left', (await hold('a', 0.55)).steer < 0);
+    await advance(1.6);
+    const settled = await camera();
+    results.camera = [camRight, camLeft, settled];
+    check('chase camera stays behind and above', results.camera.every(c => c.behind >= 3 && c.behind <= 25 && c.height >= 0.8 && c.height <= 12));
+    check('camera sways on each carve, then settles', camRight.lateral < -0.05 && camLeft.lateral > 0.05 && Math.max(Math.abs(camRight.lateral), Math.abs(camLeft.lateral)) < 5 && Math.abs(settled.lateral) < 1.5);
 
-  await page.keyboard.press('Enter');
-  await sleep(300);
-  await page.evaluate(() => { window.__game.debug.setInvincible(true); window.__game.debug.skipCountdown(); });
-  await sleep(400);
-  check('run phase after start', (await S()).phase === 'run', (await S()).phase);
-  await page.evaluate(() => window.__game.debug.teleport(40));
-  await sleep(1200);
+    await page.evaluate(() => window.__game.debug.teleport(0));
+    const cruise = await state();
+    const up = await hold('ArrowUp', 2.5);
+    check('Up accelerates hard in a tuck', up.tuck && up.speed > cruise.speed + 5 && up.speed > 28, [cruise.speed, up.speed]);
+    const down = await hold('ArrowDown', 1.45);
+    check('Down brakes', down.brake && down.speed < up.speed - 5);
+    check('W tucks', (await hold('w', 0.4)).tuck);
+    check('S brakes', (await hold('s', 0.4)).brake);
 
-  const hold = async (key, ms, mid) => { await page.keyboard.down(key); const t = Date.now(); let m; while (Date.now() - t < ms) { await sleep(150); if (mid && !m) m = await mid(); } const s = await S(); await page.keyboard.up(key); return { s, m }; };
+    const lip = await page.evaluate(() => {
+      const d = window.__game.debug, p = d.course.ramps.find(r => r.line === 'main');
+      d.teleportTo(p.d + p.len - 2.5, p.x);
+      return p.d + p.len;
+    });
+    await freezeWhen(page, 's.d >= ' + (lip - 0.7));
+    await page.keyboard.press('Space');
+    await page.keyboard.press('q');
+    await page.keyboard.down('e');
+    await page.keyboard.down('d');
+    await freezeWhen(page, 's.airborne && s.airTime > 0.52');
+    await page.keyboard.up('e'); await page.keyboard.up('d');
+    const air = await state();
+    check('Space pops the ramp, Q flips and E grabs', air.airborne && air.air > 1 && Math.abs(air.flip) > 1 && air.airGrabs > 0, air.grab);
+    await shot('jump');
+    await freezeWhen(page, '!s.airborne');
+    const land = await state();
+    check('tricks bank on landing and kick the speed', land.phase === 'run' && land.flips > 0 && land.grabs > 0 && land.combo > 1 && land.boost > 0);
 
-  // steering
-  let a = await S();
-  const right = await hold('ArrowRight', 1400, async () => { await shot('carving.png'); return S(); });
-  const dxR = right.s.x - a.x;
-  check('Right steers (steer>0, x moves)', right.m.steer > 0 && Math.abs(dxR) > 0.3, `steer=${right.m.steer} dx=${dxR.toFixed(2)}`);
-  await sleep(300); a = await S();
-  const left = await hold('ArrowLeft', 1400);
-  const dxL = left.s.x - a.x;
-  check('Left steers opposite to Right', left.s.steer < 0 && Math.sign(dxL) === -Math.sign(dxR) && Math.abs(dxL) > 0.3, `steer=${left.s.steer} dx=${dxL.toFixed(2)}`);
-  const ad = await hold('d', 500); check('D also steers right', ad.s.steer > 0, `steer=${ad.s.steer}`);
-  const aa = await hold('a', 500); check('A also steers left', aa.s.steer < 0, `steer=${aa.s.steer}`);
-  await sleep(400);
+    const rail = await page.evaluate(() => {
+      const d = window.__game.debug, r = d.course.rails.find(r => r.d > d.game.skier.d + 12) ?? d.course.rails[0];
+      d.teleportTo(r.d - 4, r.x + 1.25);
+      return r;
+    });
+    await page.keyboard.down('ArrowUp');
+    await freezeWhen(page, 's.rail && s.d > ' + (rail.d + 5));
+    const grind = await state();
+    check('skiing near a rail catches it and scores a grind', grind.rail === rail.id && grind.grinds > 0 && grind.grind.length > 0);
+    await page.keyboard.press('Space');
+    await freezeWhen(page, 's.airborne');
+    const pop = await state();
+    check('Space pops the rail with a speed burst', pop.rail === null && pop.boost > 0 && pop.speed > grind.speed);
+    await page.keyboard.up('ArrowUp');
 
-  // chase camera: behind + above the skier, sways a little while carving, settles back when straight
-  const camS = [];
-  const camSample = async () => { const c = await page.evaluate(() => window.__game.camera()); camS.push(c); return c; };
-  await page.keyboard.down('ArrowRight');
-  for (let i = 0; i < 8; i++) { await sleep(150); await camSample(); }
-  await page.keyboard.up('ArrowRight'); await page.keyboard.down('ArrowLeft');
-  for (let i = 0; i < 8; i++) { await sleep(150); await camSample(); }
-  await page.keyboard.up('ArrowLeft');
-  const swayMax = Math.max(...camS.map((c) => Math.abs(c.lateral)));
-  await sleep(1600);
-  const settled = await camSample();
-  results.camera = { samples: camS, swayMax };
-  check('camera behind skier (Mario Kart chase)', camS.every((c) => c.behind >= 3 && c.behind <= 25), camS.map((c) => c.behind.toFixed(1)).join(','));
-  check('camera above skier', camS.every((c) => c.height >= 0.8 && c.height <= 12), camS.map((c) => c.height.toFixed(1)).join(','));
-  check('camera sways a little when carving', swayMax > 0.05 && swayMax < 5, `max |lateral|=${swayMax.toFixed(2)}`);
-  check('camera settles back behind when straight', Math.abs(settled.lateral) < 1.5, `lateral=${settled.lateral.toFixed(2)}`);
+    const cp = await page.evaluate(() => {
+      const d = window.__game.debug, cp = d.course.checkpoints[0];
+      d.teleportTo(cp.d - 10, d.course.lineX(cp.d));
+      return cp.d;
+    });
+    await page.keyboard.down('w');
+    await freezeWhen(page, 's.d >= ' + (cp + 1));
+    await page.keyboard.up('w');
+    const split = await state();
+    check('crossing the first checkpoint records a sector split', split.sector === 2 && split.splits.some(q => q.split > 0), split.splits);
+    const gate = await page.evaluate(() => {
+      const d = window.__game.debug, q = d.nextGate();
+      d.teleportTo(q.d - 20, q.x);
+      return q;
+    });
+    await freezeWhen(page, 's.d >= ' + (gate.d - 12));
+    await shot('slalom');
+    check('course has slalom gates', Number.isFinite(gate.d));
+    check('course length is four times the original', split.courseLength === 1680 * 4, split.courseLength);
 
-  // speed: up then down
-  await page.evaluate(() => window.__game.debug.teleport(60));
-  await sleep(500);
-  a = await S();
-  const up = await hold('ArrowUp', 2000);
-  check('Up = tuck, speeds up', up.s.tuck && up.s.speed > a.speed + 0.5, `speed ${a.speed.toFixed(2)} -> ${up.s.speed.toFixed(2)} tuck=${up.s.tuck}`);
-  const peak = up.s.speed;
-  const down = await hold('ArrowDown', 2000);
-  check('Down = brake, slows down', down.s.brake && down.s.speed < peak - 0.5, `speed ${peak.toFixed(2)} -> ${down.s.speed.toFixed(2)} brake=${down.s.brake}`);
-  const w = await hold('w', 400); check('W also tucks', w.s.tuck, '');
-  const s2 = await hold('s', 400); check('S also brakes', s2.s.brake, '');
+    await page.evaluate(() => window.__game.debug.teleport(window.__game.state().courseLength - 15));
+    await page.keyboard.down('ArrowUp');
+    await freezeWhen(page, 'g.phase === "finished"');
+    await page.keyboard.up('ArrowUp');
+    check('reaches finish', (await state()).phase === 'finished');
+    await page.evaluate(() => window.__game.debug.freeze(false));
+    await page.waitForTimeout(2300);
+    await shot('finish');
 
-  // jump (off the next ramp if there is one)
-  const rampD = await page.evaluate(() => window.__game.debug.nearestRamp?.());
-  if (typeof rampD === 'number' && isFinite(rampD)) { await page.evaluate((d) => window.__game.debug.teleport(Math.max(0, d - 6)), rampD); await sleep(250); }
-  await page.keyboard.press('Space');
-  let air = false, airShot = false;
-  for (let i = 0; i < 16; i++) { await sleep(80); const s = await S(); if (s.airborne) { air = true; if (!airShot && i >= 2) { await page.screenshot({ path: `${OUT}/jump.png` }); results.screenshots.push(`${OUT}/jump.png`); airShot = true; } } }
-  if (!airShot) await shot('jump.png');
-  check('Space jumps (airborne)', air, `ramp at ${rampD}`);
-  await sleep(1500);
-
-  // slalom view
-  const gateD = await page.evaluate(() => window.__game.debug.nearestGate());
-  check('course has gates', typeof gateD === 'number' && isFinite(gateD), gateD);
-  await page.evaluate((d) => window.__game.debug.teleport(Math.max(0, d - 14)), gateD);
-  await sleep(700);
-  await shot('slalom.png');
-
-  // finish
-  const st = await S();
-  check('course length sane', st.courseLength > 200, st.courseLength);
-  await page.evaluate((L) => window.__game.debug.teleport(L - 25), st.courseLength);
-  await page.keyboard.down('ArrowUp');
-  await page.waitForFunction(() => window.__game.state().phase === 'finished', null, { timeout: 30000 }).catch(() => {});
-  await page.keyboard.up('ArrowUp');
-  const fin = await S();
-  check('reaches finished phase', fin.phase === 'finished', `phase=${fin.phase} score=${fin.score} time=${fin.time}`);
-  await sleep(1800);
-  await shot('finish.png');
-
-  // sharpness: mean |laplacian| per band on the carving shot (informational; flat sky can read low)
-  try {
-    const out = execFileSync('python3', ['-c', `
-import sys,json,numpy as np
+    const stats = execFileSync('python3', ['-c', `
+import json, sys, numpy as np
 from PIL import Image
-a=np.asarray(Image.open(sys.argv[1]).convert('L'),dtype=np.float32)
-l=np.abs(4*a[1:-1,1:-1]-a[:-2,1:-1]-a[2:,1:-1]-a[1:-1,:-2]-a[1:-1,2:])
-h=l.shape[0]; b=int(h*0.18)
-print(json.dumps({'top':float(l[:b].mean()),'middle':float(l[b:-b].mean()),'bottom':float(l[-b:].mean()),'std':float(a.std())}))`, `${OUT}/carving.png`]).toString();
-    results.sharpness = JSON.parse(out);
-    check('frame not blank', results.sharpness.std > 8, `std=${results.sharpness.std.toFixed(1)}`);
-    check('bottom band as crisp as middle (no bottom blur)', results.sharpness.bottom >= 0.4 * results.sharpness.middle, JSON.stringify(results.sharpness));
-  } catch (e) { results.errors.push(`sharpness: ${e.message}`); }
-
-  check('zero console/page errors', results.errors.length === 0, results.errors.slice(0, 5).join(' | '));
-  clearTimeout(hardTimer);
-  await finish(results.checks.every((c) => c.ok) ? 0 : 1);
+a = np.asarray(Image.open(sys.argv[1]).convert('L'), dtype=np.float32)
+l = np.abs(4*a[1:-1,1:-1]-a[:-2,1:-1]-a[2:,1:-1]-a[1:-1,:-2]-a[1:-1,2:])
+b = int(l.shape[0] * 0.18)
+print(json.dumps(dict(top=float(l[:b].mean()), middle=float(l[b:-b].mean()), bottom=float(l[-b:].mean()), std=float(a.std()))))`, resolve(out, 'carving.png')]);
+    results.sharpness = JSON.parse(stats);
+    check('frame is not blank', results.sharpness.std > 8, results.sharpness);
+    check('bottom band remains crisp', results.sharpness.bottom >= 0.4 * results.sharpness.middle);
+  }, results.errors);
 } catch (e) {
-  results.errors.push(`verify crashed: ${e.stack || e}`); check('verification ran', false, e.message);
-  await finish(1);
+  results.errors.push(e.message);
+  console.error(e.message);
+} finally {
+  check('zero browser and verification errors', results.errors.length === 0);
+  results.passed = results.checks.every(c => c.ok);
+  results.finishedAt = new Date().toISOString();
+  writeFileSync(resolve(out, 'verify-results.json'), JSON.stringify(results, null, 2));
+  process.exitCode = results.passed ? 0 : 1;
 }

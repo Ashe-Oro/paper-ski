@@ -133,4 +133,16 @@ describe('chase camera', () => {
     run(c, sk, 0.25); expect(c.fov).toBeGreaterThan(base + 5);   // eases out: still wide a quarter second later
     run(c, sk, 3); expect(c.fov).toBeLessThan(base + 0.5);
   });
+  it('opens through a fast tuck, then kicks again on a trick boost', () => {
+    const c = createChaseCam();
+    const skier = { speed: 19, heading: 0, air: 0 };
+    run(c, skier, 2); const cruise = c.fov;
+    Object.assign(skier, { speed: 37, tuck: true });
+    run(c, skier, 2); const tucked = c.fov;
+    expect(tucked - cruise).toBeGreaterThan(9);
+    run(c, { ...skier, boost: true }, 0.18);
+    expect(c.fov - tucked).toBeGreaterThan(5);
+    run(c, { ...skier, speed: 60, turbo: true }, 2);
+    expect(c.fov).toBe(CAM.fovMax);
+  });
 });

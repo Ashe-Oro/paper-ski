@@ -5,8 +5,8 @@ export function isMobile(params = new URLSearchParams(location.search)) {
   return 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
 }
 
-/** held: a Set of action names ('left', 'right', 'tuck', 'brake'); onJump / onTap fire once per press. */
-export function createMobile({ root = document.body, held, onJump, onTap }) {
+/** held tracks continuous controls. onJump, onFlip and onTap capture taps between physics steps. */
+export function createMobile({ root = document.body, held, onJump, onFlip, onTap }) {
   const el = document.createElement('div');
   el.id = 'touch';
   const arrow = (rot) => `<svg viewBox="0 0 24 24" style="transform:rotate(${rot}deg)"><path d="M5 12l11-8v16z" fill="currentColor"/></svg>`;
@@ -17,10 +17,13 @@ export function createMobile({ root = document.body, held, onJump, onTap }) {
     </div>
     <div class="pad r">
       <div class="col">
-        <button data-a="tuck" class="small" aria-label="tuck">${arrow(90)}<span>TUCK</span></button>
-        <button data-a="brake" class="small" aria-label="brake">${arrow(270)}<span>BRAKE</span></button>
+        <button data-a="tuck" class="small" aria-label="Tuck or mute grab">${arrow(90)}<span class="on-snow">TUCK</span><span class="in-air">GRAB</span></button>
+        <button data-a="brake" class="small" aria-label="Brake or tail grab">${arrow(270)}<span class="on-snow">BRAKE</span><span class="in-air">TAIL</span></button>
       </div>
-      <button data-a="jump" class="jump" aria-label="jump"><span>JUMP</span></button>
+      <div class="trick-buttons">
+        <button data-a="flip" class="flip" aria-label="Front flip"><span>FLIP</span></button>
+        <button data-a="jump" class="jump" aria-label="Jump or pop off a rail"><span class="off-rail">JUMP</span><span class="on-rail">POP</span></button>
+      </div>
     </div>`;
   root.appendChild(el);
   for (const b of el.querySelectorAll('button')) {
@@ -29,7 +32,9 @@ export function createMobile({ root = document.body, held, onJump, onTap }) {
       e.preventDefault(); e.stopPropagation();
       try { b.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
       b.classList.add('on');
-      if (a === 'jump') onJump(); else held.add(a);
+      if (a === 'jump') onJump();
+      else if (a === 'flip' && onFlip) onFlip();
+      else held.add(a);
     };
     const up = (e) => { e.preventDefault(); b.classList.remove('on'); held.delete(a); };
     b.addEventListener('pointerdown', down);

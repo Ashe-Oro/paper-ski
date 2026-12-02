@@ -12,7 +12,7 @@ describe('the three runs', () => {
     expect(new Set(RUNS.map((r) => r.seed)).size).toBe(3); expect(new Set(RUNS.map((r) => r.shape)).size).toBe(3);
     expect(RUNS.map((r) => r.light)).toEqual(LIGHTS);
     for (const r of RUNS) { expect(SHAPES[r.shape]).toBeTruthy(); expect(r.name.length).toBeGreaterThan(3); expect(bestKey(r.seed)).toContain(String(r.seed)); }
-    expect(bestKey(1)).toBe('paper-ski-best-v1-1');   // round 1's key: an old best is still there
+    expect(bestKey(1)).toBe('paper-ski-best-v1.5-1');   // records for the full descent have their own key
   });
   it('every run builds a valid course: gates on the piste, a clear racing line, poles off it, ramps and moguls', () => {
     for (const r of RUNS) {
@@ -35,15 +35,15 @@ describe('the three runs', () => {
     const ramps = RUNS.map((r) => { setCourseShape(r.shape); return generateCourse(r.seed).ramps.map((p) => Math.round(p.d)).join(','); });
     expect(new Set(ramps).size).toBe(3);
   });
-  it('a bot on the racing line finishes every run clean, with every gate, in about a minute and a half at most', () => {
+  it('a bot can follow the racing line cleanly through all five sectors of each run', () => {
     for (const r of RUNS) {
       setCourseShape(r.shape);
       const c = generateCourse(r.seed), g = createGame(c); g.start(); g.skipCountdown();
       let guard = 0;
-      while (g.phase !== 'finished' && guard++ < 120 * 200) { const s = g.skier; g.step(DT, { steer: Math.max(-1, Math.min(1, (c.lineX(s.d + 9) - s.x) * 0.5 - s.heading * 1.5)) }); }
+      while (g.phase !== 'finished' && guard++ < 120 * 440) { const s = g.skier; g.step(DT, { steer: Math.max(-1, Math.min(1, (c.lineX(s.d + 9) - s.x) * 0.5 - s.heading * 1.5)) }); }
       expect(g.phase, r.name).toBe('finished');
       expect(g.result.gatesPassed, r.name).toBe(c.gates.length); expect(g.result.crashes, r.name).toBe(0);
-      expect(g.result.time).toBeGreaterThan(55); expect(g.result.time).toBeLessThan(100);
+      expect(g.result.time).toBeGreaterThan(175); expect(g.result.time).toBeLessThan(395);
     }
   });
 });
@@ -61,6 +61,12 @@ describe('picking a run', () => {
   it('?seed= and ?light= override the course and the light', () => {
     expect(pickRun(P('seed=7'))).toMatchObject({ seed: 7, shape: 1 }); expect(pickRun(P('seed=2'))).toMatchObject({ seed: 2, shape: 2 });
     expect(pickRun(P('light=golden')).light).toBe('golden'); expect(pickRun(P('light=fog')).light).toBe('morning');
+  });
+  it('selects the shape from the normalized seed and falls back to the selected run for an invalid override', () => {
+    for (const [raw, seed, shape] of [['2.5', 2, 2], ['-10', 0, 1], ['0', 0, 1], ['', 3, 3], ['Infinity', 3, 3], ['nope', 3, 3]]) {
+      const picked = pickRun(P(`run=3&seed=${raw}`));
+      expect(picked).toMatchObject({ seed, shape });
+    }
   });
   it('left and right step through the runs and wrap', () => {
     expect(nextRun(1, 1)).toBe(2); expect(nextRun(3, 1)).toBe(1); expect(nextRun(1, -1)).toBe(3);

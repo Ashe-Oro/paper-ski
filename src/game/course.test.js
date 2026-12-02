@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nearMiss, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE, POLE_CLEAR, SHAVE_GAP, NEAR_MISS } from './course.js';
+import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nearMiss, nextGate, nextRamp, rampAt, railX, zoneAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE, POLE_CLEAR, SHAVE_GAP, NEAR_MISS } from './course.js';
 
 describe('course generation', () => {
   const c = generateCourse(1);
@@ -8,11 +8,56 @@ describe('course generation', () => {
     expect(b.gates).toEqual(c.gates); expect(b.obstacles.length).toBe(c.obstacles.length); expect(b.ramps).toEqual(c.ramps);
     expect(generateCourse(2).gates).not.toEqual(c.gates);
   });
+  it.each([[1.5, 1], [-10, 0], [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]])(
+    'builds rails with valid kinds and heights for seed %s', (raw, expectedSeed) => {
+      const run = generateCourse(raw);
+      expect(run.seed).toBe(expectedSeed);
+      for (const rail of run.rails) {
+        expect(['origami', 'fence', 'log', 'bridge']).toContain(rail.kind);
+        expect(Number.isFinite(rail.h)).toBe(true);
+      }
+      if (raw !== expectedSeed) expect(run.rails).toEqual(generateCourse(expectedSeed).rails);
+    });
   it('has a sane length, gates, ramps and moguls', () => {
     expect(c.length).toBeGreaterThan(900);
     expect(c.gates.length).toBeGreaterThanOrEqual(14);
     expect(c.ramps.length).toBeGreaterThanOrEqual(3);
     expect(c.moguls.length).toBeGreaterThan(20);
+  });
+  it('quadruples the 1,680 m descent and clocks every zone boundary', () => {
+    expect(c.length).toBe(4 * 1680);
+    expect(c.zones.map((z) => z.id)).toEqual(['summit', 'forest', 'park', 'gorge', 'schuss']);
+    expect(c.zones[0].d).toBe(0);
+    expect(c.zones.at(-1).end).toBe(c.length);
+    expect(c.checkpoints).toEqual(c.zones.slice(1));
+    c.zones.forEach((z, i) => {
+      if (i) expect(z.d).toBe(c.zones[i - 1].end);
+      expect(zoneAt(z.d).id).toBe(z.id);
+      expect(zoneAt(z.end - 0.01).id).toBe(z.id);
+    });
+  });
+  it('offers both main and side lines, with the densest feature park mid-mountain', () => {
+    for (const seed of [1, 2, 3]) {
+      const run = generateCourse(seed), features = [...run.ramps, ...run.rails];
+      const densities = run.zones.map((z) => {
+        const local = features.filter((p) => p.d >= z.d && p.d < z.end);
+        expect(local.filter((p) => p.line === 'main').length).toBeGreaterThanOrEqual(3);
+        expect(local.filter((p) => p.line === 'side').length).toBeGreaterThanOrEqual(3);
+        return local.length / (z.end - z.d);
+      });
+      expect(densities[2]).toBe(Math.max(...densities));
+      expect(new Set(run.ramps.map((p) => p.kind))).toEqual(new Set(['kicker', 'hip', 'drop']));
+      expect(new Set(run.rails.map((p) => p.kind))).toEqual(new Set(['origami', 'log', 'fence', 'bridge']));
+      expect(run.ramps.length).toBeGreaterThan(30); expect(run.rails.length).toBeGreaterThan(30);
+      expect(run.rails[0].d).toBeLessThan(70); expect(run.ramps[0].d).toBeLessThan(150);
+    }
+  });
+  it('matches the pressed deck to the banked hip and the shallower ledge atop the cliff', () => {
+    const hip = c.ramps.find((p) => p.kind === 'hip'), lip = hip.d + hip.len;
+    expect(featureHeight(c, lip, hip.x + hip.side * hip.w * 0.45)).toBeGreaterThan(featureHeight(c, lip, hip.x - hip.side * hip.w * 0.45) + 1);
+    const cliff = c.ramps.find((p) => p.kind === 'drop');
+    expect(featureHeight(c, cliff.d + cliff.len - 0.02, cliff.x)).toBeCloseTo(cliff.h, 1);
+    expect(featureHeight(c, cliff.d + cliff.len + 0.02, cliff.x)).toBe(0);
   });
   it('gates alternate colour, run in order and sit on the piste', () => {
     c.gates.forEach((g, i) => {
@@ -28,18 +73,23 @@ describe('course generation', () => {
       const onPiste = Math.abs(o.x - centreX(o.d)) < HALF_W;
       if (!onPiste) continue;
       expect(Math.abs(o.x - c.lineX(o.d))).toBeGreaterThan(o.r + 2);
-      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 90).toBe(true);
+      for (const p of c.ramps) {
+        if (o.d > p.d - 20 && o.d < p.d + p.len + 90) expect(Math.abs(o.x - p.x)).toBeGreaterThan(p.w / 2 + o.r + 1);
+      }
+      for (const rail of c.rails) {
+        if (o.d > rail.d - 10 && o.d < rail.d + rail.len + 40) expect(Math.abs(o.x - railX(rail, o.d))).toBeGreaterThan(o.r + 2);
+      }
       for (const g of c.gates) expect(Math.abs(o.d - g.d)).toBeGreaterThan(6);
     }
   });
   it('a skier on the racing line through every gate hits nothing', () => {
     for (let d = 0; d < c.length; d += 0.5) expect(hitObstacle(c, d, d + 0.5, c.lineX(d), 0)).toBeNull();
   });
-  it('the racing line runs through every gate, straight over every ramp, and is carvable', () => {
+  it('the racing line runs through every gate, straight over every main-line ramp, and is carvable', () => {
     for (const seed of [1, 2, 3, 4]) {
       const k = generateCourse(seed);
       for (const g of k.gates) expect(Math.abs(k.lineX(g.d) - g.x)).toBeLessThan(1e-6);
-      for (const p of k.ramps) for (const d of [p.d, p.d + p.len / 2, p.d + p.len, p.d + p.len + 30]) expect(Math.abs(k.lineX(d) - p.x)).toBeLessThan(1e-6);
+      for (const p of k.ramps.filter((p) => p.line === 'main')) for (const d of [p.d, p.d + p.len / 2, p.d + p.len, p.d + p.len + 30]) expect(Math.abs(k.lineX(d) - p.x)).toBeLessThan(1e-6);
       for (let d = 0; d < k.length; d += 1) expect(Math.abs(k.lineX(d + 1) - k.lineX(d))).toBeLessThan(0.55);   // well inside a full carve (tan 0.62 = 0.71)
     }
   });

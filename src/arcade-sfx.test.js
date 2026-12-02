@@ -34,7 +34,17 @@ describe('arcade sound map', () => {
     const soft = sfx.update({ edge: 0.4, speed: 20 }).carve, hard = sfx.update({ edge: 1, speed: 20 }).carve, slow = sfx.update({ edge: 1, speed: 6 }).carve;
     expect(soft).toBeGreaterThan(0); expect(hard).toBeGreaterThan(soft * 2); expect(slow).toBeLessThan(hard);
     expect(sfx.update({ edge: 1, speed: 20, airborne: true }).carve).toBe(0);
-    expect(sfx.update({ edge: 0, speed: 26, turbo: true }).turbo).toBe(1); expect(sfx.update({ edge: 1, speed: 26, active: false })).toEqual({ carve: 0, wind: 0, turbo: 0 });
+    expect(sfx.update({ edge: 0, speed: 26, turbo: true }).turbo).toBe(1); expect(sfx.update({ edge: 1, speed: 26, active: false })).toEqual({ carve: 0, wind: 0, turbo: 0, grind: 0 });
+  });
+  it('winds up at tuck speed and switches from snow hiss to rail scrape on contact', () => {
+    const sfx = createArcadeSfx(() => null);
+    const cruise = sfx.update({ speed: 19 }).wind;
+    expect(sfx.update({ speed: 38 }).wind).toBeGreaterThan(cruise * 3);
+    expect(sfx.update({ speed: 25, grind: true, edge: 1 })).toMatchObject({ carve: 0, grind: expect.any(Number) });
+    expect(sfx.levels.grind).toBeGreaterThan(0.8);
+    expect(sfx.update({ speed: 25, airborne: true }).grind).toBe(0);
+    for (const type of ['grind', 'railpop', 'flip', 'checkpoint']) expect(sfx.event({ type }).length).toBeGreaterThan(0);
+    expect(sfx.event({ type: 'land', boosted: true })).toEqual(['thump', 'whoosh']);
   });
   it('a miss that breaks a combo is a clack and a thud (not the plain buzz); a pole clip snaps', () => {
     expect(soundKey({ type: 'gate', passed: false, broke: 3 })).toBe('gate:broken'); expect(soundKey({ type: 'gate', passed: false, broke: 0 })).toBe('gate:miss'); expect(soundKey({ type: 'gate', passed: false })).toBe('gate:miss');

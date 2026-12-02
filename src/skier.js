@@ -84,7 +84,10 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   /** A printed card: the print is the colour (white stock under it), the sheet's tooth is the relief. */
   const printed = (map, flat = true) => { const m = paperMaterial({ color: '#ffffff', map, normalMap: paper.normalMap, normalScale: 0.6 }); m.flatShading = flat; return m; };
   const root = new THREE.Group(), tumble = new THREE.Group(), lean = new THREE.Group();
-  root.add(tumble); tumble.add(lean); scene.add(root); root.scale.setScalar(SCALE); root.userData.noOcclude = true;
+  const flipPivot = new THREE.Group();
+  root.add(tumble); tumble.add(flipPivot); flipPivot.add(lean);
+  flipPivot.position.y = 0.64; lean.position.y = -flipPivot.position.y;
+  scene.add(root); root.scale.setScalar(SCALE); root.userData.noOcclude = true;
   const add = (geo, m, parent = lean) => { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh; };
   const unitBox = (w, d) => { const g = new THREE.BoxGeometry(w, 1, d); g.translate(0, 0.5, 0); return g; };
   const _d = new THREE.Vector3();
@@ -307,7 +310,9 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0, trick: 0, spin: 0, edge: 0, fan: 0, mute: 0, tail: 0 };
   const P = { hip: new THREE.Vector3(), neck: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), k: new THREE.Vector3(), hand: new THREE.Vector3(), tip: new THREE.Vector3() };
   const worldPos = new THREE.Vector3();
-  let sprayT = 0;
+  let sprayT = 0, grindBits = 0, slideAngle = 0;
+  const sparks = ['#ffbf32', '#ffdf85', '#f27539', '#fff9da'];
+  const woodChips = ['#b86c3b', '#f5bd72', '#fff3cd', '#f5f2fc'];
 
   /** s: the physics skier; y: world height of the snow under the skis (ramps and moguls included). */
   function update(dt, time, s, y, phase, groundAt, rnd = Math.random, cam = null) {
@@ -330,13 +335,15 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     root.position.copy(worldPos);
     root.rotation.set(-SLOPE_A * (s.airborne ? 0.4 : 1), -s.heading, 0, 'YXZ');
     tumble.rotation.x = crashed ? -s.spin * 9.5 : 0.16 * pose.mute - 0.42 * pose.tail;
-    tumble.rotation.y = -pose.spin;
+    slideAngle += ((s.rail && s.grindName === 'BOARDSLIDE' ? 1.32 : 0) - slideAngle) * k(18);
+    tumble.rotation.y = -pose.spin + slideAngle;
+    flipPivot.rotation.x = s.airborne && !crashed ? -s.flipA : 0;
     tumble.rotation.z = Math.sin(pose.spin) * 0.22 * pose.trick;   // a little off-axis: it reads as a thrown spin, not a turntable
     tumble.position.y = crashed ? 0.55 + Math.abs(Math.sin(s.spin * 9.5)) * 0.25 : 0;
     lean.rotation.z = -s.heading * 0.78 * (s.airborne ? 0.4 : 1) + (idle ? Math.sin(time * 1.4) * 0.015 : 0);
     const { tuck, brake, air, trick, mute, tail } = pose, grabK = Math.max(mute, tail);
     const breathe = idle ? Math.sin(time * 2.1) * 0.012 : 0;
-    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air - 0.1 * trick - 0.07 * mute + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
+    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air - 0.1 * trick - 0.07 * mute - (s.rail ? 0.09 : 0) + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
     const pitch = 0.42 + 0.78 * tuck + 0.1 * brake - 0.12 * air + 0.2 * trick + 0.42 * mute - 0.3 * tail;
     P.hip.set(0, H, 0.06 + 0.1 * tuck);
     P.neck.set(0, H + 0.58 * Math.cos(pitch), P.hip.z - 0.58 * Math.sin(pitch));
@@ -369,6 +376,10 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       }
       const free = i === 0 ? tail : mute;
       if (free > 0.001) { P.hand.x += sd * 0.16 * free; P.hand.y += 0.26 * free; P.tip.y += 0.5 * free; P.tip.x += sd * 0.2 * free; }
+      if (s.rail) {
+        P.hand.x = sd * 0.8; P.hand.y = H + 0.55;
+        P.tip.set(sd * 1.3, H + 0.25, 0.6);
+      }
       seg(arms[i], sh, P.hand); mitts[i].position.copy(P.hand);
       seg(poles[i], P.hand, P.tip); baskets[i].position.copy(P.tip).lerp(P.hand, 0.08); baskets[i].quaternion.copy(poles[i].quaternion);
       // scarf tails stream behind, flapping faster with speed
@@ -380,7 +391,7 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     });
 
     // spray fan: the outside of the turn (both sides, low, when snowploughing). Its size is edge angle x speed.
-    const grounded = !s.airborne && !crashed;
+    const grounded = !s.airborne && !crashed && !s.rail;
     const side = s.heading >= 0 ? -1 : 1;
     const vK = Math.min(1, s.speed / 23), bite = pose.carve * (0.35 + 0.65 * vK);
     pose.edge = Math.max(0, pose.edge - dt * 2.4);   // an edge snap throws one extra burst
@@ -399,6 +410,18 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       sh.pivot.rotation.x = -Math.PI / 2 + Math.min(1.1, sh.p) * sh.ly.lift * (0.92 + (sh.i % 3) * 0.12);
     }
     fan.visible = any;
+    // Two small sprays flare from the ski edges. Space them by distance along the rail.
+    if (s.rail) {
+      grindBits += s.speed * dt * 2.6;
+      const count = Math.floor(grindBits);
+      grindBits -= count;
+      for (let i = 0; i < Math.min(count, 24); i++) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        P.a.set(s.x + side * 0.16, y + 0.06, -s.d + 0.3 + rnd() * s.speed * dt);
+        P.b.set(side * (1.4 + rnd() * 2), 0, -s.speed * 0.62);
+        emit(P.a, { count: 1, colors: s.rail.kind === 'log' || s.rail.kind === 'fence' ? woodChips : sparks, speed: [0.8, 2.4], up: [0.8, 3.2], vel: P.b, size: [1.1, 1.7], long: [1.8, 3.4], rnd });
+      }
+    } else grindBits = 0;
     if (grounded && want > 0.25) {
       sprayT -= dt;
       if (sprayT <= 0) {
@@ -415,6 +438,7 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     updateBits(dt, groundAt, cam);
   }
   function reset() {
+    slideAngle = grindBits = 0;
     for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
     for (const r of rings) { r.g.visible = false; r.live = false; for (const q of r.dashes) q.m.visible = false; }
     for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true;

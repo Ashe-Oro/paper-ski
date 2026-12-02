@@ -18,6 +18,7 @@ import * as P2 from './papercraft/lib/paperkit-2d.js';
 import { paperMaterial, makeCard, PAPER_LIGHT } from './papercraft/lib/paperkit-3d.js';
 import { THEMES } from './themes.js';
 import { imageOf, detailOf, tilePrint } from './art.js';
+import { buildParkFeatures } from './park-features.js';
 import { baseY, centreX, SLOPE, HALF_W, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
 
 export const COL = {
@@ -47,6 +48,89 @@ function sheetTextures(renderer, { color, seed = 7, unitsPerTile = 6, strength =
   const nrm = new THREE.CanvasTexture(P2.normalMap(sheet, strength)); nrm.wrapS = nrm.wrapT = THREE.RepeatWrapping; nrm.anisotropy = aniso;
   nrm.repeat.set(1 / unitsPerTile, 1 / unitsPerTile);
   return { sheet, map, normalMap: nrm, unitsPerTile };
+}
+
+const STRETCH = 320;
+
+function groupByStretch(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const start = Math.floor((item.d + 400) / STRETCH) * STRETCH - 400;
+    if (!groups.has(start)) groups.set(start, []);
+    groups.get(start).push(item);
+  }
+  return groups;
+}
+
+function addStaticStretch(scene, stretches, mesh) {
+  // A cable or flag line can reach into the next stretch. Cull against both ends of the built geometry.
+  const bounds = new THREE.Box3().setFromObject(mesh);
+  scene.add(mesh);
+  stretches.push({ im: mesh, d0: -bounds.max.z, d1: -bounds.min.z });
+}
+
+export function updateStretchVisibility(stretches, skierD) {
+  for (const st of stretches) st.im.visible = st.d0 < skierD + 660 && st.d1 > skierD - 70;
+}
+
+export function buildLiftCables(scene, stretches, lines) {
+  const mat = paperMaterial({ color: '#efe6d0' });
+  const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 5);
+  cableGeo.rotateX(Math.PI / 2);
+  const spans = lines.flatMap((points) => points.slice(1).map((end, i) => ({ start: points[i], end, d: -points[i].z })));
+  const o = new THREE.Object3D();
+  for (const batch of groupByStretch(spans).values()) {
+    const parts = batch.map(({ start, end }) => {
+      o.position.copy(start).add(end).multiplyScalar(0.5);
+      o.lookAt(end);
+      o.scale.set(1, 1, start.distanceTo(end));
+      o.updateMatrix();
+      return cableGeo.clone().applyMatrix4(o.matrix);
+    });
+    const mesh = new THREE.Mesh(mergeGeometries(parts), mat);
+    mesh.name = 'lift-cables';
+    addStaticStretch(scene, stretches, mesh);
+  }
+}
+
+export function buildBunting(scene, stretches, buntings, groundY, paper) {
+  const flagCols = [COL.red, COL.yellow, COL.blue, '#f3ead6', '#e9853a'].map((c) => new THREE.Color(c));
+  const mat = paperMaterial({ vertexColors: true, side: THREE.DoubleSide, map: paper.map });
+  const poleGeo = new THREE.BoxGeometry(0.22, 1, 0.22); poleGeo.translate(0, 0.5, 0);
+  const poleMat = paperMaterial({ color: COL.kraft, map: paper.map, normalMap: paper.normalMap });
+  const stringMat = paperMaterial({ color: '#efe6d0' });
+  for (const spans of groupByStretch(buntings).values()) {
+    const sticks = [], strings = [], pos = [], col = [], uv = [];
+    for (const b of spans) {
+      // across the piste (start, finish: high above the run) or down one side of a landing (b.d1, b.x1: lower poles)
+      const across = b.d1 == null, PH = b.h || 10.5, sag = across ? 1.7 : 1.1, drop = across ? 1.4 : 1.3;
+      const E = across ? [[b.x - b.w, b.d], [b.x + b.w, b.d]] : [[b.x, b.d], [b.x1, b.d1]];
+      const ends = E.map(([x, d]) => new THREE.Vector3(x, groundY(x, d) + PH, -d));
+      const n = Math.max(4, Math.round(ends[0].distanceTo(ends[1]) / (across ? 1.6 : 1.9)));
+      for (const e of ends) sticks.push([e.x, e.y - PH - 0.3, e.z, PH + 0.3]);
+      const at = (t) => { const p = new THREE.Vector3().lerpVectors(ends[0], ends[1], t); p.y -= Math.sin(Math.PI * t) * sag; return p; };
+      for (let i = 0; i < n; i++) {
+        const a = at((i + 0.12) / n), c = at((i + 0.88) / n), m = at((i + 0.5) / n), cc = flagCols[(i + (b.side > 0 ? 2 : 0)) % flagCols.length];
+        pos.push(a.x, a.y, a.z, c.x, c.y, c.z, m.x - (across ? 0 : (b.side || 1) * 0.3), m.y - drop, m.z + (across ? 0.15 : 0));
+        uv.push(0, 1, 1, 1, 0.5, 0);
+        for (let q = 0; q < 3; q++) col.push(cc.r, cc.g, cc.b);
+      }
+      strings.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4));
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    const flags = new THREE.Mesh(geo, mat); flags.castShadow = true; flags.name = 'bunting';
+    const str = new THREE.Mesh(mergeGeometries(strings), stringMat); str.name = 'bunting-strings';
+    const im = new THREE.InstancedMesh(poleGeo, poleMat, sticks.length); im.castShadow = true; im.name = 'bunting-sticks';
+    const matrix = new THREE.Matrix4();
+    sticks.forEach(([x, y, z, h], i) => im.setMatrixAt(i, matrix.makeScale(1, h, 1).setPosition(x, y, z)));
+    const group = new THREE.Group();
+    group.add(flags, str, im);
+    addStaticStretch(scene, stretches, group);
+  }
 }
 
 export function buildWorld({ renderer, scene, course, test = false, onFlap = null, theme = THEMES.morning, art = {} }) {
@@ -97,6 +181,26 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         g.fillStyle = `rgba(255,255,255,${deep ? 0.45 : 0.26})`; g.fillRect(x + (deep ? 4 : 2.5), 0, 2, S);
       }
     } });
+  // Bin static sheet triangles by distance once. Each print still takes one draw call,
+  // with only the visible stretch submitted (including enough bare snow to meet the horizon).
+  const ranges = [];
+  function windowGeometry(geo, ahead) {
+    const positions = geo.getAttribute('position'), chunk = 192, bins = [];
+    const first = Math.floor(D0 / chunk);
+    for (let v = 0; v < positions.count; v += 3) {
+      const bin = Math.max(0, Math.floor(-positions.getZ(v) / chunk) - first);
+      (bins[bin] ||= []).push(v, v + 1, v + 2);
+    }
+    const index = positions.count > 65535 ? new Uint32Array(positions.count) : new Uint16Array(positions.count);
+    const offsets = [0];
+    for (const bin of bins) {
+      const start = offsets.at(-1);
+      if (bin) index.set(bin, start);
+      offsets.push(start + (bin?.length || 0));
+    }
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    ranges.push({ geo, offsets, first, chunk, ahead });
+  }
   const heights = new Float32Array(cols * rows), diag = new Uint8Array(cols * rows);
   {
     const px = new Float32Array(cols * rows), q = rng(course.seed * 17 + 3);
@@ -136,6 +240,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(colr, 3)); geo.computeVertexNormals();
+    windowGeometry(geo, 2000);
     const mat = paperMaterial({ map: snowTex.map, normalMap: snowTex.normalMap, normalScale: 0.12, vertexColors: true });
     mat.flatShading = true;
     const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'slope';
@@ -181,6 +286,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
     const cgeo = new THREE.BufferGeometry();
     cgeo.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3)); cgeo.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); cgeo.computeVertexNormals();
+    windowGeometry(cgeo, 530);
     const cmat = paperMaterial({ vertexColors: true, side: THREE.DoubleSide }); cmat.polygonOffset = true; cmat.polygonOffsetFactor = -2; cmat.polygonOffsetUnits = -2;
     const creases = new THREE.Mesh(cgeo, cmat); creases.receiveShadow = true; creases.frustumCulled = false; creases.name = 'creases'; creases.userData.noOcclude = true; mesh.userData.noOcclude = true;
     scene.add(creases);
@@ -287,12 +393,10 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
 
   // Pieces that stand by the hundred are instanced, and each kind is cut into stretches of the course: a stretch far
   // ahead (its pieces still lie flat), one already passed, or one outside the shadow's reach is not drawn at all.
-  const STRETCH = 320, stretches = [];
+  const stretches = [];
   function byStretch(geometry, material, list, name, each, { shadow = true } = {}) {
-    const groups = new Map();
-    for (const o of list) { const k = Math.floor((o.d + 400) / STRETCH); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
-    for (const [k, items] of groups) {
-      const im = new THREE.InstancedMesh(geometry, material, items.length), d0 = k * STRETCH - 400, mid = d0 + STRETCH / 2;
+    for (const [d0, items] of groupByStretch(list)) {
+      const im = new THREE.InstancedMesh(geometry, material, items.length), mid = d0 + STRETCH / 2;
       im.castShadow = shadow; im.receiveShadow = true; im.name = name;
       im.boundingSphere = new THREE.Sphere(new THREE.Vector3(centreX(mid), baseY(mid, centreX(mid)) + 8, -mid), Math.hypot(STRETCH / 2 + 10, 78));   // set by hand: the pieces move on their hinges
       items.forEach((o, i) => each(im, i, o));
@@ -485,9 +589,9 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     for (let d = 26; d < course.length - 6; d += 3.6) {
       const gate = course.gates.find((g) => g.d > d - 4);
       if (gate && Math.abs(gate.d - d) < 4) continue;                                           // the gate's own big chevron lies here
-      if (course.ramps.some((p) => d > p.d - 17 && d < p.d + p.len + 3)) continue;              // the ramp has its own arrows
+      if (course.ramps.some((p) => p.line === 'main' && d > p.d - 17 && d < p.d + p.len + 3)) continue;              // the ramp has its own arrows
       const x = course.lineX(d);
-      if (course.moguls.some((m) => Math.abs(m.d - d) < m.r + 0.7 && Math.abs(m.x - x) < m.r + 0.7)) continue;
+      if (course.mogulCells.get(cellOf(d))?.some((m) => Math.abs(m.d - d) < m.r + 0.7 && Math.abs(m.x - x) < m.r + 0.7)) continue;
       spots.push({ d, x, color: gate ? gate.color : 'red' });
     }
     spots.forEach((sp, i) => {
@@ -502,6 +606,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); lg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); lg.computeVertexNormals();
     const mat = paperMaterial({ color: '#ffffff', map: paper.map, vertexColors: true });
     mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
+    windowGeometry(lg, 530);
     const mesh = new THREE.Mesh(lg, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'snow-prints'; mesh.userData.noOcclude = true;
     scene.add(mesh);
   }
@@ -516,11 +621,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     g.beginPath(); g.moveTo(cx - w * 0.14, y0 + h); g.lineTo(cx - w * 0.28, y0 + h * 0.6); g.lineTo(cx - w * 0.17, y0 + h * 0.7); g.lineTo(cx - w * 0.1, y0 + h * 0.56); g.lineTo(cx - w * 0.02, y0 + h * 0.72); g.fill();
     g.beginPath(); g.moveTo(cx + w * 0.22, y0 + h * 0.74); g.lineTo(cx + w * 0.13, y0 + h * 0.5); g.lineTo(cx + w * 0.22, y0 + h * 0.56); g.lineTo(cx + w * 0.31, y0 + h * 0.5); g.fill();
   };
-  for (const p of course.ramps) {
+  buildParkFeatures(scene, course, groundY, paper, stretches);
+  const kickerStock = new Map();
+  // Print each width once. The snow and the deck use the same distances and height
+  // profile. Shear the cardstock to the local slope so the lip stays under the skis.
+  function kickerParts(p) {
     const g = new THREE.Group(); g.name = 'ramp';
-    const y0 = baseY(p.d, p.x), L = p.len * Math.sqrt(1 + SLOPE * SLOPE), hw = p.w / 2;
+    const L = p.len, hw = p.w / 2;
     const Z1 = L * RAMP_FOLD.t, H1 = p.h * RAMP_FOLD.h, l1 = Math.hypot(Z1, H1), a1 = Math.atan2(H1, Z1), l2 = Math.hypot(L - Z1, p.h - H1), a2 = Math.atan2(p.h - H1, L - Z1);
-    g.position.set(p.x, y0 - 0.04, -p.d); g.rotation.x = -SLOPE_A;
     const chev = (gg, y, t, reach) => { for (const s of [-1, 1]) { gg.beginPath(); gg.moveTo(0, y + reach); gg.lineTo(s * (hw - 1.1), y); gg.lineTo(s * (hw - 1.1), y + t); gg.lineTo(0, y + reach + t); gg.fill(); } };
     // the gentle panel: cream card, two fat red chevrons pointing at the lip
     const lower = card([[-hw, 0], [hw, 0], [hw, l1], [-hw, l1]], (P) => {
@@ -549,20 +657,30 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       P.layer((gg) => { gg.beginPath(); gg.moveTo(-0.9, 0.12); for (const u of [0, Z1, L - 0.7, L + 0.12]) gg.lineTo(u, topAt(u)); for (const u of [L + 0.12, L - 0.7, Z1, 0]) gg.lineTo(u, topAt(u) - 0.42); gg.lineTo(-0.9, -0.1); gg.fill(); }, COL.red, { lip: 0.7, shadow: 0.9 });
       P.layer((gg) => { for (let u = 0.9; u < L - 1.6; u += 1.55) { const y = p.h * rampProfile(u / L) + 0.02, k = (topAt(u) - 0.42 - y) * 0.92; if (k < 0.2) continue; gg.beginPath(); gg.moveTo(u, y + k * 0.1); gg.lineTo(u + 0.45, y + k * 0.1); gg.lineTo(u + 0.95, y + k * 0.5); gg.lineTo(u + 0.45, y + k * 0.9); gg.lineTo(u, y + k * 0.9); gg.lineTo(u + 0.5, y + k * 0.5); gg.fill(); } }, '#f6ecd2', { lip: 0.4, shadow: 0.5 });
     };
+    const flap = card(railPts, railPaint, { pxPerUnit: 44, contact: null, seed: 61, thickness: 0.09 });
     for (const s of [-1, 1]) {
-      const sd = card(railPts, railPaint, { pxPerUnit: 44, contact: null, seed: 61, thickness: 0.09 });
+      const sd = flap.clone();
       sd.rotation.y = Math.PI / 2; sd.position.x = s * (hw + 0.02); g.add(sd);   // u of the outline runs downhill (-z)
     }
     // the drop under the lip (seen when you look back up the hill)
     const lip = card([[-hw, sink], [hw, sink], [hw, p.h], [-hw, p.h]], (P) => { kraftBase(P, '#c59a5c', 0.4); P.layer((gg) => mountain(gg, 0, 0.5, 4.2, p.h - 1.1), COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer((gg) => mountainSnow(gg, 0, 0.5, 4.2, p.h - 1.1), '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 28, contact: null, seed: 62 });
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
-    scene.add(g);
-    // the way in: three red chevrons of card lying on the snow
-    const cw = 2.4, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 0.8], [0, 2.05], [-cw, 0.8]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.05); gg.lineTo(-cw, 0.8); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
+    return g;
+  }
+  // the way in: three red chevrons of card lying on the snow
+  const cw = 2.4, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 0.8], [0, 2.05], [-cw, 0.8]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.05); gg.lineTo(-cw, 0.8); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
+  for (const p of course.ramps.filter((p) => p.kind === 'kicker')) {
+    if (!kickerStock.has(p.w)) kickerStock.set(p.w, kickerParts(p));
+    const g = kickerStock.get(p.w).clone(true);
+    const y0 = groundY(p.x, p.d) + 0.03;
+    const slope = (y0 - groundY(p.x, p.d + p.len)) / p.len;
+    g.matrix.set(1, 0, 0, p.x, 0, 1, slope, y0, 0, 0, 1, -p.d, 0, 0, 0, 1);
+    g.matrixAutoUpdate = false;
+    scene.add(g); stretches.push({ im: g, d0: p.d, d1: p.d + p.len });
     for (const [k, back] of [[0, 5.5], [1, 10.5], [2, 15.5]]) {
       const m = new THREE.Mesh(arrow.geometry, arrow.material); m.receiveShadow = true; m.castShadow = false;
       const d = p.d - back, x = p.x + (centreX(d) - centreX(p.d)) * 0.5;
-      m.position.set(x, baseY(d, x) + 0.07, -d - 1.2); m.rotation.x = -(Math.PI / 2 + SLOPE_A); m.scale.setScalar(1 - k * 0.12); scene.add(m);
+      m.position.set(x, baseY(d, x) + 0.07, -d - 1.2); m.rotation.x = -(Math.PI / 2 + SLOPE_A); m.scale.setScalar(1 - k * 0.12); scene.add(m); stretches.push({ im: m, d0: d, d1: d + 3 });
     }
   }
 
@@ -584,6 +702,49 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
+  // Sailed flags bookend the park's feature clusters. One carries the quarter-pipe
+  // pictogram, the other the PARK wordmark, so a pair reads even on a fast approach.
+  {
+    const outline = [[-0.2, 0], [0.2, 0], [0.2, 1.25], [2.85, 2.05], [3.05, 6.8], [2.38, 8.85], [0.65, 9.6], [-0.2, 9.6]];
+    const sail = outline.slice(3).concat([[-0.2, 1.2]]);
+    const parkFlags = ['#087e7b', '#dd7035'].map((ink, i) => card(outline, (P) => {
+      kraftBase(P, COL.kraft);
+      P.layer(sail, ink, { lip: 0.9, shadow: 1.2 });
+      P.layer([[0.2, 8.1], [2.55, 7.48], [2.38, 8.85], [0.65, 9.6], [0.2, 9.6]], i ? '#efa83c' : '#259a91', { lip: 0.45, shadow: 0.55 });
+      P.layer((ctx) => {
+        ctx.fillRect(-0.12, 0.05, 0.18, 9.48);
+        for (let y = 1.4; y < 9; y += 0.46) ctx.fillRect(0.24, y, 0.085, 0.22);
+      }, '#f5e5bd', { lip: 0.3, shadow: 0.4 });
+      if (i === 0) {
+        // A die-cut quarter-pipe with a little paper diamond cresting the lip.
+        P.layer((ctx) => {
+          ctx.beginPath(); ctx.moveTo(0.5, 4.55); ctx.lineTo(0.5, 6.8);
+          ctx.bezierCurveTo(0.9, 5.43, 1.4, 5.05, 2.78, 5.05);
+          ctx.lineTo(2.78, 4.55); ctx.closePath(); ctx.fill();
+          ctx.beginPath(); ctx.moveTo(1.0, 7.14); ctx.lineTo(1.34, 7.64); ctx.lineTo(1.72, 7.22); ctx.lineTo(1.37, 6.83); ctx.fill();
+        }, '#fff0c8', { lip: 0.6, shadow: 1 });
+        P.layer([[0.5, 3.8], [2.78, 3.8], [2.78, 4.15], [0.5, 4.15]], '#e2a744', { lip: 0.45, shadow: 0.6 });
+      } else {
+        P.layer((ctx) => {
+          ctx.save(); ctx.translate(1.73, 4.8); ctx.rotate(-Math.PI / 2); ctx.scale(1, -1);
+          ctx.font = '900 1.72px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText('PARK', 0, 0, 5.4); ctx.restore();
+        }, '#fff0c8', { lip: 0.6, shadow: 0.9 });
+      }
+    }, { seed: 285 + i, pxPerUnit: 52, thickness: 0.08 }));
+    const park = course.zones.find((z) => z.id === 'park');
+    const features = [...course.ramps, ...course.rails].filter((p) => p.line === 'main' && p.d >= park.d && p.d < park.end).sort((a, b) => a.d - b.d);
+    let lastPair = -Infinity;
+    for (const p of features) {
+      if (p.d - lastPair < 78) continue;
+      lastPair = p.d;
+      for (const [i, side] of [-1, 1].entries()) {
+        const d = p.d + i * 3;
+        const flag = parkFlags[i].clone(); flag.name = 'park-flag';
+        addHinged(flag, centreX(d) + side * 18.6 - 1.3, d, -side * 0.18, 180, 0.48, 0, 2.8);
+      }
+    }
+  }
+
   // ---- moguls: low folded bumps of the same white card: a lit panel, side panels, a lilac panel in its own shade ------
   {
     const NS = 7, ring = (rad, y, tw) => Array.from({ length: NS }, (_, i) => { const a = (i / NS) * Math.PI * 2 + tw, k = 1 + 0.14 * Math.sin(i * 2.4 + 1); return new THREE.Vector3(Math.cos(a) * rad * k, y, Math.sin(a) * rad * k); });
@@ -600,13 +761,11 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(pos.filter((_, i) => i % 3 !== 1), 2)); geo.computeVertexNormals();
     const mat = paperMaterial({ color: '#ffffff', map: snowTex.map, vertexColors: true, side: THREE.DoubleSide }); mat.flatShading = true;
-    const mesh = new THREE.InstancedMesh(geo, mat, course.moguls.length);
-    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'moguls'; mesh.userData.noOcclude = true;
-    course.moguls.forEach((m, i) => {
+    byStretch(geo, mat, course.moguls, 'moguls', (mesh, i, m) => {
+      mesh.userData.noOcclude = true;
       _e.set(-SLOPE_A, 0, 0); _q.setFromEuler(_e); _p.set(m.x, groundY(m.x, m.d) - 0.12, -m.d); _s.set(m.r * (1 + (r() - 0.5) * 0.16), m.h * 1.2 + 0.12, m.r * (1 + (r() - 0.5) * 0.16));
       mesh.setMatrixAt(i, _m.compose(_p, _q, _s));
     });
-    scene.add(mesh);
   }
 
   // ---- the piste edge: marker poles, accordion-folded orange safety net, cut-paper snow drifts, sparkle flecks --------
@@ -680,6 +839,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       for (let i = 0; i < NS; i++) { const d = -40 + q() * (course.length + 120), x = centreX(d) + (q() - 0.5) * 2 * (HALF_W + 4); put(star, 0.7 + q() * 1.1, sparkInks[Math.floor(q() * sparkInks.length)], x, d, 0.06); }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true }); mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2;
+      windowGeometry(geo, 470);
       const flecks = new THREE.Mesh(geo, mat); flecks.frustumCulled = false; flecks.name = 'flecks'; flecks.userData.noOcclude = true;
       scene.add(flecks);
     }
@@ -718,7 +878,8 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     chim.position.set(W * 0.24, Hh + RH * 0.75, -0.8); chim.castShadow = true; g.add(chim);
     return g;
   }
-  for (const c of course.decor.filter((o) => o.kind === 'chalet')) addHinged(chalet(c.v), c.x, c.d, c.side < 0 ? 0.75 : -0.75, 190, 0.8, 0.3);
+  const houses = [chalet(0), chalet(1)];
+  for (const c of course.decor.filter((o) => o.kind === 'chalet')) addHinged(houses[c.v % 2].clone(true), c.x, c.d, c.side < 0 ? 0.75 : -0.75, 190, 0.8, 0.3);
 
   // ---- the lift: card towers, a string cable, red chairs that travel -------------------------------------------------
   const chairs = [];
@@ -736,69 +897,30 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       structure.add(front, brace);
       addHinged(structure, t.x, t.d, -Math.PI / 2, 590, 0, -0.2, arm, FLAT_SIDE, arm * 0.3 + 0.08);
     }
-    const cableMat = paperMaterial({ color: '#efe6d0' });
-    const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 5); cableGeo.rotateX(Math.PI / 2);
     const lines = [-1, 1].map((s) => towers.map((t) => new THREE.Vector3(t.x + s * (arm - 0.25), t.y, -t.d)));
-    {
-      const parts = [], o = new THREE.Object3D();
-      for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i], b = pts[i + 1];
-        o.position.copy(a).add(b).multiplyScalar(0.5); o.lookAt(b); o.scale.set(1, 1, a.distanceTo(b)); o.updateMatrix();
-        parts.push(cableGeo.clone().applyMatrix4(o.matrix));
-      }
-      const cables = new THREE.Mesh(mergeGeometries(parts), cableMat); cables.frustumCulled = false; cables.name = 'lift-cables'; scene.add(cables);
-    }
+    buildLiftCables(scene, stretches, lines);
     const cp = [[-0.04, 0], [0.04, 0], [0.04, -1.5], [0.7, -1.5], [0.7, -2.5], [0.55, -2.5], [0.55, -2.9], [-0.55, -2.9], [-0.55, -2.5], [-0.7, -2.5], [-0.7, -1.5], [-0.04, -1.5]];
     const chair = card(cp, (P) => { P.fill(COL.red); P.felt(0.3); P.layer((g) => g.fillRect(-0.58, -2.42, 1.16, 0.8), '#b83a32', { lip: 0.6, shadow: 0.8 }); P.layer((g) => g.fillRect(-0.04, -1.5, 0.08, 1.5), '#77798c', { lip: 0.2, shadow: 0.2 }); }, { pxPerUnit: 48, contact: null, folds: [], seed: 101 });
     const total = lines[0].length - 1;
     const NCH = total * 2 * 2, cim = new THREE.InstancedMesh(chair.geometry, chair.material, NCH); cim.castShadow = true; cim.frustumCulled = false; scene.add(cim);
     for (let k = 0; k < NCH; k++) chairs.push({ line: k % 2, u: (k >> 1) / 2 });
-    chairs.update = (time) => {
-      chairs.forEach((c, k) => {
+    chairs.update = (time, skierD) => {
+      let visible = 0;
+      chairs.forEach((c) => {
         const pts = lines[c.line], dir = c.line ? 1 : -1;
         let u = (c.u + dir * time * 0.018) % total; if (u < 0) u += total;
         const i = Math.min(total - 1, Math.floor(u)), f = u - i;
+        if (-pts[i + 1].z < skierD - 70 || -pts[i].z > skierD + 600) return;
         _p.lerpVectors(pts[i], pts[i + 1], f); _e.set(0, 0, Math.sin(time * 1.3 + c.u * 9) * 0.05); _q.setFromEuler(_e); _s.setScalar(1);
-        cim.setMatrixAt(k, _m.compose(_p, _q, _s));
+        cim.setMatrixAt(visible++, _m.compose(_p, _q, _s));
       });
+      cim.count = visible;
       cim.instanceMatrix.needsUpdate = true;
     };
   }
 
   // ---- bunting: a sagging string of cut triangles between two sticks ------------------------------------------------
-  {
-    const flagCols = [COL.red, COL.yellow, COL.blue, '#f3ead6', '#e9853a'].map((c) => new THREE.Color(c));
-    const mat = paperMaterial({ vertexColors: true, side: THREE.DoubleSide, map: paper.map });
-    const poleGeo = new THREE.BoxGeometry(0.22, 1, 0.22); poleGeo.translate(0, 0.5, 0);
-    const poleMat = paperMaterial({ color: COL.kraft, map: paper.map, normalMap: paper.normalMap });
-    const stringMat = paperMaterial({ color: '#efe6d0' });
-    const buntings = course.decor.filter((o) => o.kind === 'bunting'), sticks = [], strings = [], pos = [], col = [], uv = [];
-    for (const b of buntings) {
-      // across the piste (start, finish: high above the run) or down one side of a landing (b.d1, b.x1: lower poles)
-      const across = b.d1 == null, PH = b.h || 10.5, sag = across ? 1.7 : 1.1, drop = across ? 1.4 : 1.3;
-      const E = across ? [[b.x - b.w, b.d], [b.x + b.w, b.d]] : [[b.x, b.d], [b.x1, b.d1]];
-      const ends = E.map(([x, d]) => new THREE.Vector3(x, groundY(x, d) + PH, -d));
-      const n = Math.max(4, Math.round(ends[0].distanceTo(ends[1]) / (across ? 1.6 : 1.9)));
-      for (const e of ends) sticks.push([e.x, e.y - PH - 0.3, e.z, PH + 0.3]);
-      const at = (t) => { const p = new THREE.Vector3().lerpVectors(ends[0], ends[1], t); p.y -= Math.sin(Math.PI * t) * sag; return p; };
-      for (let i = 0; i < n; i++) {
-        const a = at((i + 0.12) / n), c = at((i + 0.88) / n), m = at((i + 0.5) / n), cc = flagCols[(i + (b.side > 0 ? 2 : 0)) % flagCols.length];
-        pos.push(a.x, a.y, a.z, c.x, c.y, c.z, m.x - (across ? 0 : (b.side || 1) * 0.3), m.y - drop, m.z + (across ? 0.15 : 0));
-        uv.push(0, 1, 1, 1, 0.5, 0);
-        for (let q = 0; q < 3; q++) col.push(cc.r, cc.g, cc.b);
-      }
-      strings.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4));
-    }
-    // every string of flags on the course is one mesh, every string one mesh, every stick one instance
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.computeVertexNormals();
-    const flags = new THREE.Mesh(geo, mat); flags.castShadow = true; flags.frustumCulled = false; flags.name = 'bunting'; scene.add(flags);
-    const str = new THREE.Mesh(mergeGeometries(strings), stringMat); str.frustumCulled = false; str.name = 'bunting-strings'; scene.add(str);
-    const im = new THREE.InstancedMesh(poleGeo, poleMat, sticks.length); im.castShadow = true; im.frustumCulled = false; im.name = 'bunting-sticks';
-    sticks.forEach(([x, y, z, h], i) => { _q.identity(); _p.set(x, y, z); _s.set(1, h, 1); im.setMatrixAt(i, _m.compose(_p, _q, _s)); });
-    scene.add(im);
-  }
+  buildBunting(scene, stretches, course.decor.filter((o) => o.kind === 'bunting'), groundY, paper);
 
   // ---- crowds behind chevron boards --------------------------------------------------------------------------------
   {
@@ -841,6 +963,27 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       } else P.layer((g) => { g.save(); g.translate(0, h0 + arch + bh * 0.5 - 0.12); g.scale(1, -1); g.font = `900 ${bh * 0.72}px "Arial Black", "Arial Rounded MT Bold", Impact, "DejaVu Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 0, 0); g.restore(); }, main, { lip: 0.7, shadow: 1.2, depth: 1.4 });
     }, { pxPerUnit: Math.min(print ? 56 : 40, (print ? 2600 : 1900) / (span * 2 + 1)), seed, edgeWidth: 0.08 });
   }
+  // Side-mounted trailhead signs mark the sector clocks and keep the flight path open.
+  const zoneInks = [COL.blue, '#487d51', '#347c75', '#aa5c49', '#c9602b'];
+  course.zones.forEach((zone, i) => {
+    const w = 3.8, left = -w, right = w, h = 5.8, y = 2.5;
+    const sign = card([[-0.24, 0], [0.24, 0], [0.24, y], [right - 0.38, y], [right, y + 0.38], [right, h], [left, h], [left, y], [-0.24, y]], (P) => {
+      kraftBase(P, COL.kraft);
+      P.layer([[left, y], [right - 0.38, y], [right, y + 0.38], [right, h], [left, h]], zoneInks[i], { lip: 0.7, shadow: 0.9 });
+      P.layer((ctx) => {
+        ctx.save(); ctx.scale(1, -1); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.font = 'bold 0.45px sans-serif'; ctx.fillText('SECTOR  0' + (i + 1), left + 0.38, -h + 0.6);
+        ctx.font = '900 0.95px sans-serif';
+        const words = zone.name.toUpperCase().split(' ');
+        ctx.fillText(words[0], left + 0.38, -y - 1.68, 6.9);
+        ctx.fillText(words[1], left + 0.38, -y - 0.68, 6.9);
+        ctx.restore();
+      }, '#fff3d8', { lip: 0.3, shadow: 0.5 });
+    }, { pxPerUnit: 52, seed: 246 + i });
+    const d = zone.d || 55;
+    sign.name = 'sector-sign';
+    addHinged(sign, centreX(d) + (i % 2 ? 1 : -1) * 18.8, d, i % 2 ? -0.18 : 0.18, 180, 0.5, 0, w);
+  });
   const startCard = banner('START', 11, { h0: 6.2, bh: 2.0, main: COL.blue, seed: 121 }); startCard.name = 'start-banner';
   const startBanner = addHinged(startCard, centreX(15), 15, 0, 125, 0.9);
   const finishCard = banner('FINISH', HALF_W + 1.5, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true, print: cloth }); finishCard.name = 'finish-banner';
@@ -1041,9 +1184,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
 
   function update(time, dt, skierD, camera, speed = 10, skierX = 0) {
     foldGatesAhead(skierD, skierX, speed, time);
-    for (const st of stretches) st.im.visible = st.d0 < skierD + 660 && st.d1 > skierD - 70;
+    for (const { geo, offsets, first, chunk, ahead } of ranges) {
+      const lo = Math.max(0, Math.min(offsets.length - 1, Math.floor((skierD - 80) / chunk) - first));
+      const hi = Math.min(offsets.length - 1, Math.floor((skierD + ahead) / chunk) - first + 1);
+      geo.setDrawRange(offsets[lo], offsets[hi] - offsets[lo]);
+    }
+    updateStretchVisibility(stretches, skierD);
     updatePops(skierD, time);
-    chairs.update(time);
+    chairs.update(time, skierD);
     backdrop.position.copy(camera.position);
     for (const c of clouds) { c.m.position.x += c.v * dt; if (c.m.position.x > 1500) c.m.position.x = -1500; }
   }

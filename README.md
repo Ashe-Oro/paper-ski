@@ -10,53 +10,43 @@ crisp: there is no blur, tilt-shift, depth of field or vignette anywhere (no pos
 | Key | Action |
 |---|---|
 | Left / Right, A / D | steer / carve |
-| Up, W | tuck: go faster (fires TURBO when the meter is full; Shift also fires it) |
+| Up / W | tuck and accelerate. A full turbo meter fires on a ground tuck or Shift |
 | Down, S | snowplough: brake |
-| Space | jump (bigger air and bonus points off ramps and moguls) |
-| In the air: Left / Right | spin (360, 720, 1080) |
-| In the air: Up / Down | mute grab / tail grab (hold for a third of a second) |
+| Space | jump, pop a ramp lip, or pop off a rail early |
+| Left / Right or A / D in the air | spin. Release to square up for landing |
+| Q in the air | front flip. Tap early enough to get the skis around |
+| E in the air | mute grab. Hold for a third of a second |
+| Up / Down in ramp air | mute grab / tail grab |
 | Left / Right or 1-3 on the title | choose a run |
 | Enter or Space on the title | start the run |
 | R | restart |
 | Esc | back to the title (choose another run) |
 | M | mute |
 
-Touch devices (or `?mobile=1`) get on-screen buttons: left / right, tuck / brake, jump. Tap to start.
+Touch devices (or `?mobile=1`) have steer, tuck, brake and jump buttons. In the air the controls offer Flip, Grab and Tail. On a rail, tap Pop for an early exit.
 
 ## The run
 
-Three runs on the title card, each its own mountain and its own light, each with its own best: **Morning Glory**
-(crisp morning), **Golden Gulch** (a low orange sun and long violet shadows, five ramps) and **Flake Falls** (a tighter
-piste under falling cut-paper snow). Picking another run reloads the page with that mountain and goes straight to the
-countdown.
+Each run descends **6.72 km**. Four checkpoints divide the mountain into five sectors.
+The timer shows the current sector and the last split. All five sector times appear on the finish sheet.
 
-Title card, a 3-2-1 countdown, then about 60-90 seconds downhill (1.7 km, about 21 gates). Every gate is two striped poles
-with a pennant arch and a chevron on the snow, red and blue in turn; small paper chevrons and a stencilled blue dash on
-the snow mark the racing line to the next one. Go through for points (a streak pays more, and the combo tag counts it:
-"GATE x5 · STREAK"); a missed gate adds 2 s to the clock. A gate is two halves, each on its own pole: as you come through
-they swing open like doors and fold away under the snow, so nothing is left lying under the camera. Trees and rocks
-make you tumble. Ramps throw you into the air: press Space on the ramp to pop it for double air points, hold Left or
-Right to spin, hold Up for a mute grab or Down for a tail grab. Up the face of a ramp the camera rides close behind
-you; in big air it hangs back at the launch (you shoot up the frame), then follows from just above the skis, about 7 m behind, and tips up: the skier is in the upper middle of the frame, about a
-fifth of its height tall, with the racing line and the next gate in view underneath. A landing
-knocks the camera down for a moment and throws a ring of paper across the snow, sized by the air time (the pieces the
-camera passes beside stay lying on the snow). The camera moves in step with the skier, not the frame rate, so it
-feels the same on a slow machine. The speedometer is arcade km/h: about 80 cruising, 115 in a tuck, 145 in turbo.
+| Sector | Starts at | What to look for |
+|---|---:|---|
+| Summit Ridge | 0 m | Exposed rock folds, an opening fence rail and a kicker just below the first gate |
+| Timberline Forest | 1,120 m | Dense pine stands, fallen-log grinds and gaps for close calls |
+| Midmountain Park | 2,460 m | Parallel jump lines, quarter-hips and long landing rails |
+| Switchback Village | 3,920 m | Chalets in a steep-sided gorge and wooden bridge railings |
+| Final Schuss | 5,540 m | Open snow and race pennants leading to the printed finish arch |
 
-Arcade scoring: clean gates, near misses (shave within 1.8 m of a tree or rock) and scoring landings chain a combo
-that multiplies points up to x5; a missed gate or a crash breaks it (a miss that takes a multiplier with it is the red
-COMBO BROKEN card and a clack-thud). Between the gates a pine or rock stands just
-beside the racing line with a partner further out: stay on the line and it is safe, lean in for a NEAR MISS, or go
-through the gap for two in a row (THREADED!, double points). All of it fills the TURBO meter: when it is full a
-"TURBO!" card is docked just above the gauge; tuck (Up / W) or press Shift for a burst of speed, or leave it and it fires by
-itself after two seconds. Turbo fires with a starburst of paper shards round the edge of the frame (the middle of the
-frame is never covered). Brushing a pole on the way through a gate is a GATE SMASH: the pole snaps flat in a burst of paper splinters for a
-bonus (the gate magnet eases a skier who was about to miss only as far as the pole, so a saved gate is a smash). One big
-callout card at a time shouts the moment; points and combo steps tick into a strip under the score. The finish card
-lists Time, Gates (and the best streak), Biggest Air, Tricks (the best one by name), Best Combo, Near Misses and the
-score, and stamps a grade: S, A, B or C. The gates are the spine of the grade: S needs 19 of 21, A 17, B 15, and under
-15 it is a C whatever the score (the card says what the next stamp asks for). A record ribbon flies only for a record
-that beat an earlier one (a first run that earned a B or better, with no grade held down by missed gates, gets FIRST RUN ON THE BOARD! instead). The best of each run is kept in localStorage.
+**Morning Glory**, **Golden Gulch** and **Flake Falls** keep their own layouts, light, and course records. Golden Gulch has a low orange sun and long shadows. Flake Falls has a tighter meander and falling cut-paper snow. Choose a run on the title card and press Enter. The new distance has a fresh leaderboard on each seed. Earlier short-course records stay in local storage.
+
+Follow the blue dashes through the slalom gates or carve out to a side feature. Ride onto a rail or land within a few metres of it to snap into a grind. Approach straight for a 50-50, steer onto it for a boardslide, or catch a fallen trunk for a log ride. Ride to the end or press Space to launch off with a speed kick. Pop a kicker at the lip for more airtime. Spins, flips and grabs can share one flight. A clean trick landing carries speed into the next feature. Sideways skis or an unfinished flip can cost the landing.
+
+Gates, grinds, scoring landings and close shaves chain points up to **×5**. A missed gate adds two seconds and breaks the chain. A crash also breaks it. Brushing a pole inside the gap scores a GATE SMASH and snaps the pole flat. Passing within 1.8 m of a tree or rock gives a speed kick. Threading a pair earns double near-miss points.
+
+The dial reads about **82 km/h cruising**, **166 km/h tucked** and **205 km/h in a turbo tuck** on open snow. A tuck opens the chase lens as speed builds. Paper strips stream around the edges of the frame and the wind rises. Scoring charges the turbo meter. Tuck or press Shift to spend it. A full meter also fires automatically after two seconds on the snow.
+
+The chase camera follows the ramp, hangs back at launch and dips on touchdown as paper confetti spreads across the snow. The finish card lists the split times, score, best trick, combo and grade. A grade of B requires at least 70% of gates, A requires 80% and S requires 90%, alongside their score targets.
 
 The view stays clear: anything standing between the camera and the skier folds flat on its hinge (a pine closes both
 of its crossed cards, a rock is pressed flat), and gates fold away as you pass them.
@@ -70,10 +60,12 @@ npm test           # Vitest unit tests for the pure logic (course, runs, physics
 npm run build      # production build in dist/
 npm run preview    # serve dist/ on :4179
 node scripts/verify-play.mjs <outdir>   # headless play-through check of dist/ (controls, camera, no-blur, screenshots)
+node scripts/shots-v150.mjs              # five 1280×720 release stills in agent-logs/shots-v1.5.0/
 node scripts/shots.mjs <outdir> [WxH] [query] [groups]   # review stills of dist/ (title, carve, turbo, near miss, air, crash, finish...); checks the view and the HUD layout on each
-node scripts/run-check.mjs <outdir> [query]   # a full bot run of dist/ plus set pieces: view never blocked, HUD layout (the turbo prompt 8 px clear of the gauge), gates never covering the foot of the frame, paper bits and rush streaks kept off the lens, near misses, turbo, the starburst, big air, ten pines skimmed, a 3-of-21 run (COMBO BROKEN, a C, no record ribbon)
 node scripts/perf.mjs                   # frame rate, draw calls and triangles of dist/ under software GL
 ```
+
+The earlier `scripts/run-check.mjs` targets the 21-gate v1.4 course. The v1.5 keyboard verifier and release captures above use the current layouts.
 
 URL options: `?test=1` (no pop-up intro delay, always run 1 unless `run` is given), `?run=1|2|3` (which run),
 `?light=morning|golden|snowfall` and `?seed=N` (override a run's light or course), `?mobile=1` (touch buttons),
@@ -83,10 +75,10 @@ kraft, linen, pine, poster; for A/B stills).
 ## Layout
 
 - `src/game/` pure logic with tests: `course.js` (course generation, terrain, the meander of each run), `runs.js`
-  (the three runs), `physics.js` (the skier, spins and grabs), `game.js` (phases, gates, the gate magnet, scoring,
+  (the three runs), `physics.js` (skier motion, grinds, flips, spins and grabs), `game.js` (phases, gates, the gate magnet, scoring,
   turbo, the finish grade), `chasecam.js` (the camera rig); `src/callouts.js` (the callout cards: their inks, what
   each event says, the one-at-a-time queue).
-- `src/world.js` the paper world, `src/themes.js` the light of each run, `src/snowfall.js` the cut-paper snow,
+- `src/world.js` the paper world, `src/park-features.js` the merged park geometry, `src/themes.js` the light of each run, `src/snowfall.js` the cut-paper snow,
   `src/skier.js` the hero (printed sweater and bib, spray fan, landing ring, confetti), `src/hud.js` paper-card HUD
   (run-select row, turbo prompt, starburst), `src/mobile.js` touch buttons, `src/main.js` wiring and the
   `window.__game` test hook.

@@ -19,8 +19,13 @@ export const EVENT_SOUNDS = {
   grab: [['snap'], ['sting', 3]],
   jump: [['hop']],
   'jump:ramp': [['whoosh', 1]],
+  grind: [['railTap']],
+  railpop: [['snap'], ['whoosh', 1.3]],
+  flip: [['swish']],
   spin: [['swish']],
   land: [['thump']],
+  'land:boost': [['thump'], ['whoosh', 1.15]],
+  checkpoint: [['sting', 3]],
   edge: [['scrape']],
   crash: [['crash']],
   recover: [['hop']],
@@ -30,6 +35,7 @@ export const EVENT_SOUNDS = {
 export function soundKey(e) {
   if (e.type === 'gate') return e.passed ? (e.smash ? 'gate:smash' : 'gate:pass') : e.broke > 1 ? 'gate:broken' : 'gate:miss';
   if (e.type === 'jump') return e.ramp ? 'jump:ramp' : 'jump';
+  if (e.type === 'land' && e.boosted) return 'land:boost';
   return e.type;
 }
 /** The sound calls for a game event: [[method, ...args]], [] when it is silent. */
@@ -56,13 +62,13 @@ export function createArcadeSfx(getCtx, getOut = null) {
   const bed = (ctx, type, freq, q) => { const n = noiseSrc(ctx), f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = 0; n.connect(f); f.connect(g); g.connect(out(ctx)); n.start(); return { f, g }; };
   const ensureBeds = (ctx) => {
     if (beds && beds.ctx === ctx) return beds;
-    beds = { ctx, carve: bed(ctx, 'bandpass', 3200, 0.9), wind: bed(ctx, 'lowpass', 500, 0.4), turbo: bed(ctx, 'bandpass', 180, 1.4) };
+    beds = { ctx, carve: bed(ctx, 'bandpass', 3200, 0.9), wind: bed(ctx, 'lowpass', 500, 0.4), turbo: bed(ctx, 'bandpass', 180, 1.4), grind: bed(ctx, 'bandpass', 1400, 3) };
     return beds;
   };
-  const level = { carve: 0, wind: 0, turbo: 0 };
+  const level = { carve: 0, wind: 0, turbo: 0, grind: 0 };
   const sfx = {
     calls,
-    setMuted(m) { muted = !!m; if (muted && beds) for (const k of ['carve', 'wind', 'turbo']) { try { beds[k].g.gain.setTargetAtTime(0, beds.ctx.currentTime, 0.02); } catch { /* optional */ } } },
+    setMuted(m) { muted = !!m; if (muted && beds) for (const k of Object.keys(level)) { try { beds[k].g.gain.setTargetAtTime(0, beds.ctx.currentTime, 0.02); } catch { /* optional */ } } },
     get muted() { return muted; },
     /** The beds' current targets (0..1): carve hiss, wind, turbo rumble. */
     get levels() { return { ...level }; },
@@ -70,18 +76,21 @@ export function createArcadeSfx(getCtx, getOut = null) {
      * Every frame. edge 0..1 (how hard the skis are on edge), speed in m/s, turbo / airborne / active (in the run) flags.
      * The carve hiss is edge angle x speed; it also sharpens (the filter opens) as the edge bites.
      */
-    update({ edge = 0, speed = 0, turbo = false, airborne = false, active = true } = {}) {
+    update({ edge = 0, speed = 0, turbo = false, grind = false, airborne = false, active = true } = {}) {
       const v = Math.min(1, speed / 26);
-      level.carve = active && !airborne ? Math.min(1, edge) * (0.25 + 0.75 * v) : 0;
-      level.wind = active ? v * v * (airborne ? 1.25 : 1) : 0;
+      const rush = Math.min(1, speed / 42);
+      level.carve = active && !airborne && !grind ? Math.min(1, edge) * (0.25 + 0.75 * v) : 0;
+      level.wind = active ? Math.min(1, rush * rush * (airborne ? 1.25 : 1)) : 0;
       level.turbo = active && turbo ? 1 : 0;
+      level.grind = active && grind ? 0.4 + 0.6 * v : 0;
       if (muted) return level;
       const ctx = live(); if (!ctx) return level;
       try {
         const b = ensureBeds(ctx), t = ctx.currentTime;
         b.carve.g.gain.setTargetAtTime(level.carve * 0.16, t, 0.05); b.carve.f.frequency.setTargetAtTime(1900 + level.carve * 3600, t, 0.06);
-        b.wind.g.gain.setTargetAtTime(level.wind * 0.13, t, 0.12); b.wind.f.frequency.setTargetAtTime(260 + v * 900, t, 0.12);
+        b.wind.g.gain.setTargetAtTime(level.wind * 0.31, t, 0.09); b.wind.f.frequency.setTargetAtTime(260 + rush * rush * 2100, t, 0.09);
         b.turbo.g.gain.setTargetAtTime(level.turbo * 0.3, t, 0.08); b.turbo.f.frequency.setTargetAtTime(150 + v * 160, t, 0.1);
+        b.grind.g.gain.setTargetAtTime(level.grind * 0.20, t, 0.025); b.grind.f.frequency.setTargetAtTime(800 + v * 1150, t, 0.04);
       } catch { /* audio is optional */ }
       return level;
     },
@@ -97,7 +106,8 @@ export function createArcadeSfx(getCtx, getOut = null) {
     ready() { return play('ready', (ctx, t) => { tone(ctx, t, 'square', 660, 664, 0.07, 0.1); tone(ctx, t + 0.09, 'square', 990, 996, 0.13, 0.11); tone(ctx, t + 0.09, 'triangle', 1485, 1490, 0.13, 0.08); }); },
     /** A grab: a mitt slaps the ski. */
     snap() { return play('snap', (ctx, t) => { hiss(ctx, t, 'bandpass', 1700, 2600, 2.4, 0.06, 0.34); tone(ctx, t, 'triangle', 420, 760, 0.07, 0.16); }); },
-    whoosh(power = 1) { return play('whoosh', (ctx, t) => { hiss(ctx, t, 'bandpass', 500, 2100, 1.5, 0.32, 0.24 * power); }); },
+    railTap() { return play('railTap', (ctx, t) => { tone(ctx, t, 'triangle', 740, 510, 0.1, 0.18); hiss(ctx, t, 'highpass', 3400, 1100, 0.8, 0.09, 0.32); }); },
+    whoosh(power = 1) { return play('whoosh', (ctx, t) => { hiss(ctx, t, 'bandpass', 440, 3600, 1.4, 0.22, 0.36 * power); hiss(ctx, t + 0.12, 'lowpass', 2100, 280, 0.8, 0.24, 0.24 * power); }); },
     /** One full turn in the air: a rising swish, a step higher for every turn. */
     swish(n = 1) { return play('swish', (ctx, t) => { const k = 1 + (Math.max(1, n) - 1) * 0.26; hiss(ctx, t, 'bandpass', 700 * k, 3200 * k, 2.2, 0.22, 0.26); tone(ctx, t + 0.08, 'triangle', 660 * k, 990 * k, 0.14, 0.16); }); },
     scrape(power = 1) { return play('scrape', (ctx, t) => { hiss(ctx, t, 'highpass', 2600, 5200, 0.8, 0.16, 0.24 * power); hiss(ctx, t, 'bandpass', 900, 500, 2, 0.1, 0.14 * power); }); },

@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, nextGate, GATE_HALF } from './course.js';
 import { createGame, formatTime, finishBonus, comboMult, gradeFor, gradeInfo, gatesFor, trickLabel, steerAssist, RULES } from './game.js';
-import { createSkier } from './physics.js';
+import { createSkier, PHYS } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
+const gateCourse = { ...course, rails: [], ramps: [], railCells: undefined, rampCells: new Map(), mogulCells: new Map(), obstacleCells: new Map() };
 const stepFor = (g, seconds, input = {}) => { const ev = []; for (let t = 0; t < seconds; t += DT) ev.push(...g.step(DT, input)); return ev; };
 /** Steer toward a target x. */
 const seek = (g, x) => ({ steer: Math.max(-1, Math.min(1, (x - g.skier.x) * 0.5 - g.skier.heading * 1.5)) });
@@ -34,7 +35,7 @@ describe('phases', () => {
 
 describe('gates and score', () => {
   it('passing between the flags scores with a streak bonus; missing costs time', () => {
-    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const g = createGame(gateCourse); g.start(); g.skipCountdown(); g.invincible = true;
     const [g0, g1, g2] = course.gates;
     const ev = [];
     while (g.skier.d < g1.d + 1) ev.push(...g.step(DT, seek(g, g.skier.d < g0.d ? g0.x : g1.x)));
@@ -49,16 +50,16 @@ describe('gates and score', () => {
     expect(g.gatesMissed).toBe(1); expect(g.streak).toBe(0);
     expect((g.time - t0) - (g.clock - c0)).toBeCloseTo(RULES.missPenalty, 6);
   });
-  it('a full clean run on the racing line finishes in 60-90 s with every gate', () => {
+  it('the full mountain can be skied on the printed racing line', () => {
     const g = createGame(course); g.start(); g.skipCountdown();
     let guard = 0, finish = null;
-    while (!finish && guard++ < 120 * 200) {
+    while (!finish && guard++ < 120 * 520) {
       finish = g.step(DT, seek(g, course.lineX(g.skier.d + 9))).find((e) => e.type === 'finish') || null;
     }
     expect(g.phase).toBe('finished');
     expect(finish.result.gatesPassed).toBe(course.gates.length);
     expect(finish.result.crashes).toBe(0);
-    expect(finish.result.time).toBeGreaterThan(60); expect(finish.result.time).toBeLessThan(100);
+    expect(finish.result.time).toBeGreaterThan(190); expect(finish.result.time).toBeLessThan(390);
     expect(finish.result.isBest).toBe(true); expect(g.best.score).toBe(g.score);
     expect(finish.result.score).toBeGreaterThan(course.gates.length * RULES.gatePoints);
     // after the line the skier snowploughs to a stop
@@ -67,18 +68,42 @@ describe('gates and score', () => {
     g.start(); expect(g.phase).toBe('countdown'); expect(g.score).toBe(0); expect(g.best).not.toBeNull();
   });
   it('keeps the best score and fastest finish independently across runs', () => {
-    const g = createGame(course, { best: { score: 2000, time: 80 } });
+    const g = createGame(course, { best: { score: 2000, time: 350 } });
     const finish = (seconds, score) => {
       g.start(); g.skipCountdown(); g.teleport(course.length - 0.01);
       g.clock = seconds; g.score = score;
       return g.step(DT, {}).find((e) => e.type === 'finish').result;
     };
-    const quick = finish(60, 0);
+    const quick = finish(320, 0);
     expect(quick).toMatchObject({ isBest: false, isFastest: true });
-    expect(g.best).toEqual({ score: 2000, time: 80, fastest: quick.time });
-    const high = finish(70, 5000);
+    expect(g.best).toEqual({ score: 2000, time: 350, fastest: quick.time });
+    const high = finish(340, 5000);
     expect(high).toMatchObject({ isBest: true, isFastest: false });
     expect(g.best).toEqual({ score: high.score, time: high.time, fastest: quick.time });
+  });
+  it('discards an unfinished flight before recording the finish gate and time bonus in the best score', () => {
+    const ramp = course.ramps[0], lip = ramp.d + ramp.len, length = lip + 14;
+    const gate = { ...course.gates[0], d: length, x: ramp.x };
+    const g = createGame({ ...course, length, gates: [gate] });
+    g.skipCountdown(); g.teleport(lip - 0.1, ramp.x); g.skier.speed = 18;
+    g.step(DT, { jump: true, flip: true });
+    stepFor(g, 0.65, { steer: 1, grab: true });
+    expect(g.skier).toMatchObject({ airborne: true, flips: 1, grabs: 1 });
+    expect(g.airBank).toBeGreaterThan(0);
+
+    g.step(DT, { flip: true });
+    const finish = stepFor(g, 0.15).find(e => e.type === 'finish');
+    expect(finish.result).toMatchObject({ flips: 0, grabs: 0, spins: 0, bestTrick: '', gatesPassed: 1 });
+    const score = RULES.gatePoints + finishBonus(finish.result.time);
+    expect(finish.result.score).toBe(score);
+    expect(g.best.score).toBe(score);
+    expect(g.airBank).toBe(0);
+    expect(g.skier).toMatchObject({ airborne: true, flips: 0, flipA: 0, flipActive: false, spinA: 0, spinV: 0, grab: '', grabs: 0, grabMask: 0 });
+
+    const coast = stepFor(g, 2);
+    expect(coast.find(e => e.type === 'land')).toMatchObject({ spins: 0, flips: 0, grabs: 0 });
+    expect(g.score).toBe(score);
+    expect(g.airBank).toBe(0);
   });
   it('a crash sets the crashed phase and recovers to run', () => {
     const g = createGame(course); g.start(); g.skipCountdown();
@@ -160,9 +185,9 @@ describe('live style points', () => {
     let popped = false, crash = null, mid = 0;
     for (let t = 0; t < 6 && !crash; t += DT) {
       const jump = !popped && g.skier.d >= q.d + q.len - 1.2; if (jump) popped = true;
-      // spin, then let go half-way round the second turn and force a sideways landing
+      // spin, then force the skis broadside just before touchdown
       const ev = g.step(DT, { jump, steer: g.skier.airborne ? 1 : 0 });
-      if (g.skier.airborne) { mid = Math.max(mid, g.airBank); if (g.skier.vy < -2 && g.skier.air < 1.5) g.skier.spinA = Math.PI; }
+      if (g.skier.airborne) { mid = Math.max(mid, g.airBank); if (g.skier.vy < -2 && g.skier.air < 1.5) g.skier.spinA = Math.PI / 2; }
       crash = ev.find((e) => e.type === 'crash');
     }
     expect(mid).toBeGreaterThan(0); expect(crash.wipeout).toBe(true); expect(crash.bailed).toBe(mid); expect(g.score).toBe(0);
@@ -194,7 +219,7 @@ describe('arcade layer: combo, near misses, turbo', () => {
     expect(ev.filter((e) => e.type === 'nearmiss').length).toBe(1);
   });
   it('chained gates raise the multiplier; a miss breaks the combo', () => {
-    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const g = createGame(gateCourse); g.start(); g.skipCountdown(); g.invincible = true;
     const ev = [];
     while (g.skier.d < course.gates[3].d + 1) ev.push(...g.step(DT, seek(g, course.lineX(g.skier.d + 9))));
     const gates = ev.filter((e) => e.type === 'gate' && e.passed);
@@ -261,7 +286,8 @@ describe('arcade layer: combo, near misses, turbo', () => {
     const far = course.obstacles.find((o) => o.shave === 'far'), near = course.obstacles.find((o) => o.shave === 'near' && Math.abs(o.d - far.d) < 6);
     const g = createGame(course); g.start(); g.skipCountdown();
     g.teleport(near.d - 8, (near.x + far.x) / 2); g.skier.speed = 16;
-    const ev = stepFor(g, 1.2, { steer: 0 }).filter((e) => e.type === 'nearmiss');
+    const ev = [];
+    while (g.skier.d < far.d + 2) ev.push(...g.step(DT, {}).filter((e) => e.type === 'nearmiss'));
     expect(ev.length).toBe(2); expect(ev[0].thread).toBe(false); expect(ev[1].thread).toBe(true);
     expect(ev[1].points).toBe(2 * RULES.nearMissPoints * 1); expect(g.threads).toBe(1); expect(g.nearMisses).toBe(2);
     expect(Math.sign(ev[0].side)).not.toBe(Math.sign(ev[1].side));   // one went by on each side
@@ -281,7 +307,7 @@ describe('gates are fair', () => {
   const bot = (seed, extra = {}) => {
     const c = generateCourse(seed), g = createGame(c); g.start(); g.skipCountdown();
     let guard = 0;
-    while (g.phase !== 'finished' && guard++ < 120 * 300) {
+    while (g.phase !== 'finished' && guard++ < 120 * 520) {
       const s = g.skier, q = nextGate(c, s.d);
       g.step(DT, { steer: Math.max(-1, Math.min(1, ((q ? q.x : s.x) - s.x) * 0.5 - s.heading * 1.5)), ...extra });
     }
@@ -378,7 +404,7 @@ describe('the finish grade', () => {
     const play = (g, hit) => {
       g.start(); g.skipCountdown(); g.invincible = true;
       let fin = null, guard = 0;
-      while (!fin && guard++ < 120 * 300) {
+      while (!fin && guard++ < 120 * 520) {
         const next = course.gates[g.gateIndex], dodge = next && g.gateIndex >= hit ? next.x + (next.x > 0 ? -1 : 1) * (next.half + 4) : course.lineX(g.skier.d + 9);
         fin = g.step(DT, { ...seek(g, dodge), tuck: true }).find((e) => e.type === 'finish') || null;
       }
@@ -386,7 +412,7 @@ describe('the finish grade', () => {
     };
     const g = createGame(course);
     const first = play(g, 3);
-    expect(first.gatesPassed).toBeLessThan(15); expect(first.grade).toBe('C'); expect(first.first).toBe(true);
+    expect(first.gatesPassed).toBeLessThan(course.gates.length * 0.4); expect(first.grade).toBe('C'); expect(first.first).toBe(true);
     const clean = play(g, 99);
     expect(clean.gatesPassed).toBe(course.gates.length); expect(clean.first).toBe(false); expect(clean.isBest).toBe(true); expect(clean.score).toBeGreaterThan(first.score);
     const again = play(g, 3);
@@ -408,10 +434,69 @@ describe('the finish grade', () => {
   it('the result carries the grade and the clear stats the finish card prints', () => {
     const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
     let fin = null, guard = 0;
-    while (!fin && guard++ < 120 * 300) fin = g.step(DT, { ...seek(g, course.lineX(g.skier.d + 9)), tuck: true }).find((e) => e.type === 'finish') || null;
+    while (!fin && guard++ < 120 * 520) fin = g.step(DT, { ...seek(g, course.lineX(g.skier.d + 9)), tuck: true }).find((e) => e.type === 'finish') || null;
     const r = fin.result;
     expect(['S', 'A', 'B', 'C']).toContain(r.grade); expect(r.grade).toBe(gradeFor(r));
     for (const k of ['bestAir', 'bestSpin', 'bestCombo', 'bestMult', 'nearMisses', 'gatesPassed', 'gates', 'topSpeed']) expect(Number.isFinite(r[k])).toBe(true);
     expect(r.bestMult).toBe(comboMult(r.bestCombo)); expect(r.topSpeed).toBeGreaterThan(25);
+  });
+});
+
+describe('park lines and sectors', () => {
+  it('awards the opening rail only once after an early pop, wipeout and recovery on the same rail', () => {
+    const rail = course.rails[0], end = rail.d + rail.len, g = createGame(course);
+    g.skipCountdown(); g.teleport(rail.d - 0.01, rail.x);
+    expect(g.step(DT).some(e => e.type === 'grind')).toBe(true);
+    expect(g.step(DT, { jump: true }).some(e => e.type === 'railpop')).toBe(true);
+    const s = g.skier, events = [];
+    for (let t = 0; t < 6 && s.d <= end; t += DT) {
+      const flip = s.airborne && s.vy < 0 && s.air < 1.7 && !s.flipActive;
+      for (const e of g.step(DT, { flip })) {
+        events.push(e);
+        if (e.type === 'recover') {
+          expect(s.d).toBeLessThan(end);
+          expect(s.lastRail).toBe(rail);
+        }
+      }
+    }
+    expect(events.find(e => e.type === 'crash')).toMatchObject({ wipeout: true });
+    expect(events.some(e => e.type === 'recover')).toBe(true);
+    expect(g.grinds).toBe(1);
+    expect(s.d).toBeGreaterThan(end);
+    expect(s.lastRail).toBeNull();
+  });
+
+  it('chains a flat-hop flip and grab into a grind, a boosted pop and a near miss', () => {
+    const rail = { d: 12, x: 0, endX: 0, len: 18, h: 0.75, kind: 'origami' };
+    const tree = { d: 36, x: 2.1, r: 0.8, tall: 6 };
+    const g = createGame({ ...gateCourse, gates: [], rails: [rail],
+      obstacleCells: new Map([[3, [tree]]]) });
+    g.skipCountdown(); g.skier.speed = 16;
+    const ev = [];
+    for (let i = 0; i < 600 && g.skier.d < 41; i++) {
+      const before = g.skier.speed;
+      const out = g.step(DT, { jump: i === 0, flip: i === 0, grab: g.grinds === 0 });
+      if (out.some((e) => e.type === 'land' && e.boosted)) expect(g.skier.speed - before).toBeGreaterThan(PHYS.trickKick - 0.15);
+      if (out.some((e) => e.type === 'nearmiss')) expect(g.skier.speed - before).toBeGreaterThan(PHYS.nearKick - 0.15);
+      ev.push(...out);
+    }
+    expect(ev.filter((e) => ['flip', 'grab', 'railpop', 'nearmiss'].includes(e.type)).map((e) => e.type)).toEqual(['grab', 'flip', 'railpop', 'nearmiss']);
+    expect(ev.find((e) => e.type === 'land')).toMatchObject({ flips: 1, grabs: 1, boosted: true, onRail: true });
+    expect(g.grinds).toBe(1); expect(g.flips).toBe(1); expect(g.nearMisses).toBe(1);
+    expect(g.bestTrick.name).toBe('FRONT FLIP MUTE GRAB');
+    expect(g.combo).toBe(5); expect(g.mult).toBe(3);
+  });
+
+  it('records each crossed checkpoint once, times each sector and clears splits on restart', () => {
+    const checkpoints = [{ d: 1, name: 'Timberline' }, { d: 3, name: 'Park' }];
+    const g = createGame({ ...gateCourse, checkpoints });
+    g.skipCountdown(); g.skier.speed = 12;
+    const ev = stepFor(g, 0.4).filter((e) => e.type === 'checkpoint');
+    expect(ev.map((e) => e.name)).toEqual(['Timberline', 'Park']);
+    expect(g.splits.map((e) => e.index)).toEqual([1, 2]); expect(g.checkpointIndex).toBe(2);
+    expect(g.splits[0].time).toBeCloseTo(g.splits[0].split);
+    expect(g.splits[1].time).toBeCloseTo(g.splits[0].split + g.splits[1].split);
+    expect(g.splits[1].split).toBeGreaterThan(g.splits[0].split);
+    g.start(); expect(g.splits).toEqual([]); expect(g.checkpointIndex).toBe(0);
   });
 });

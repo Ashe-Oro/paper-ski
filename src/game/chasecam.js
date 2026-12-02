@@ -28,7 +28,7 @@ export const CAM = {
   lookAhead: 14, crashLookAhead: 3.5,
   crashBehind: 7.4, crashRise: 2.1, crashSide: 2.7,   // a crash: swing out to one side and up, look down on the tumble
   nudge: 2.6, nudgeRoll: 0.5,         // an edge snap kicks the sway spring (a small jolt, gone in half a second)
-  fov: 56, fovSpeed: 0.3, fovTurbo: 12.5,          // degrees, + per m/s, + the turbo kick
+  fov: 56, fovSpeed: 0.3, fovTuck: 5, fovTurbo: 12.5, fovMax: 84,
   kickIn: 16, kickOut: 2.2,           // the kick snaps in (1/s) and eases out
 };
 
@@ -89,10 +89,12 @@ export function stepChaseCam(c, skier, dt) {
     c.dip = clamp(c.dip, -CAM.dipMax, CAM.dipMax * 0.4);
   }
   c.yaw += ((skier.crashed ? 0 : skier.heading * CAM.yaw) - c.yaw) * (1 - Math.exp(-dt * 4));
-  // the lens opens a little with speed; turbo kicks it wide at once and lets go slowly (a punch, never a blur)
-  c.fovBase += (CAM.fov + skier.speed * CAM.fovSpeed - c.fovBase) * (1 - Math.exp(-dt * 2.5));
-  c.kick += ((skier.turbo ? 1 : 0) - c.kick) * (1 - Math.exp(-dt * (skier.turbo ? CAM.kickIn : CAM.kickOut)));
-  c.fov = c.fovBase + CAM.fovTurbo * c.kick;
+  const surge = clamp((skier.speed - 18) / 18, 0, 1);
+  const lens = CAM.fov + skier.speed * CAM.fovSpeed + (skier.tuck ? CAM.fovTuck * surge : 0);
+  c.fovBase += (lens - c.fovBase) * (1 - Math.exp(-dt * 3.5));
+  const kick = skier.turbo ? 1 : skier.boost ? 0.55 : 0;
+  c.kick += (kick - c.kick) * (1 - Math.exp(-dt * (kick > c.kick ? CAM.kickIn : CAM.kickOut)));
+  c.fov = Math.min(CAM.fovMax, c.fovBase + CAM.fovTurbo * c.kick);
   // metres above the skier's skis (the dip may borrow a little of the clearance, never past 1 m)
   c.height = Math.max(1.0, CAM.height + c.rise - lift + c.dip);
   return c;

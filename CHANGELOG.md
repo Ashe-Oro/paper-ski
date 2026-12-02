@@ -2,6 +2,15 @@
 
 All notable changes to Paper Ski are recorded here.
 
+## [1.5.0] - 2026-12-02
+
+- Extended all three descents from 1,680 m to 6,720 m. Four timed checkpoints connect Summit Ridge, Timberline Forest, Midmountain Park, Switchback Village and Final Schuss. The finish card prints all five splits. Each full-length run starts its own record book.
+- Added folded kickers, quarter-hips, cliff drops, box rails, fallen logs, fence rails and bridge railings on the racing line and side lines. Approach a rail to snap into a grind. Ride it out or pop early with Space for a burst of speed and paper sparks.
+- Link spins, Q flips, E grabs, grinds and near misses for up to ×5 points. Clean trick landings and close calls give immediate speed boosts. Touch controls change in the air and on rails.
+- Up/W now surges to about 166 arcade km/h, with a turbo tuck around 205. The chase lens opens with speed, crisp edge strips stream faster, and the wind and rail scrape follow the skier. The original printed art remains in use throughout.
+- Batched park geometry, lift cables and bunting by course stretch and limited the snow draw range around the skier. Added keyboard play checks and five deterministic 1280×720 release captures.
+- Normalized custom course seeds. Air tricks must land by the finish line to count. Popping off a rail and wiping out now counts as a single grind.
+
 ## [1.4.0] - 2026-12-02
 - **Gates are the spine of the run.** Clean gates in a row are counted on the combo tag ("GATE x5 · STREAK") and on every gate's points chip. Miss one while a multiplier is running and a red COMBO BROKEN card slams in, the combo tag goes red and reads BROKEN, and you hear a clack and a thud. The grade follows the gates: S needs 19 of 21, A needs 17, B needs 15, and with fewer than 15 the stamp is a C whatever the score. The finish card prints the gates row in red and tells you what the next grade asks for ("GRADE B NEEDS 15 OF 21 GATES").
 - **Records are only records when they beat one.** The NEW BEST SCORE / NEW FASTEST TIME / NEW RECORDS ribbon flies only when a run beats an earlier record on that course. A first run that earns a B or better on merit gets a FIRST RUN ON THE BOARD! ribbon instead; a first run stamped C, or one the missed gates held down, gets none.

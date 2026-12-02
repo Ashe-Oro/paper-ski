@@ -6,8 +6,30 @@ export const SLOPE = 0.22;          // tan of the slope angle (about 12.4 degree
 export const HALF_W = 15;           // half-width of the groomed piste
 export const EDGE = HALF_W + 10;    // hard edge: the skier never gets further from the centre line than this
 export const GATE_HALF = 4.5;       // half the gap between a gate's two poles
-export const COURSE_LENGTH = 1680;
+export const COURSE_LENGTH = 6720;
 export const POLE_CLEAR = 4;        // every standing pole (gates, pennants, lift, bunting, markers) keeps this far off the racing line
+
+const ZONES = [
+  { id: 'summit', name: 'Summit Ridge', d: 0 },
+  { id: 'forest', name: 'Timberline Forest', d: 1120 },
+  { id: 'park', name: 'Midmountain Park', d: 2460 },
+  { id: 'gorge', name: 'Switchback Village', d: 3920 },
+  { id: 'schuss', name: 'Final Schuss', d: 5540 },
+].map((zone, i, zones) => ({ ...zone, end: zones[i + 1]?.d ?? COURSE_LENGTH }));
+
+export function zoneAt(d) { return ZONES.find((zone) => d < zone.end) || ZONES.at(-1); }
+
+/** A rail follows a straight line on the plan of the folded slope. */
+export function railX(rail, d) {
+  const t = Math.max(0, Math.min(1, (d - rail.d) / rail.len));
+  return rail.x + (rail.endX - rail.x) * t;
+}
+
+export function normalizeSeed(value, fallback = 1) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return fallback;
+  const seed = Math.trunc(Number(value));
+  return Number.isSafeInteger(seed) ? Math.max(0, seed) : fallback;
+}
 
 /** mulberry32: small seeded PRNG, returns () => [0, 1). */
 export function rng(seed = 1) {
@@ -44,7 +66,9 @@ export function centreX(d) {
 /** Height of the bare slope (no ramps or moguls): the fall line, long rollers and banks rising beside the piste. */
 export function baseY(d, x) {
   const u = Math.max(0, Math.abs(x - centreX(d)) - HALF_W);
-  const bank = 17 * (1 - Math.exp(-(u * u) / (48 * 48)));
+  // Banks open out on the summit and the final schuss. Two tall folded walls frame the village.
+  const gorge = smooth(3800, 4100, d) * (1 - smooth(5350, 5650, d));
+  const bank = (17 + 38 * gorge) * (1 - Math.exp(-(u * u) / (48 * 48)));
   return -SLOPE * d + 1.3 * Math.sin(d / 61) + 0.5 * Math.sin(d / 23 + 2) + bank;
 }
 
@@ -59,64 +83,142 @@ export const SHAVE_GAP = 2.3;       // clear snow between the racing line and a 
 /**
  * Build a course. Deterministic for a seed.
  * gates:     [{ d, x, half, color: 'red'|'blue', i }]            pass between the two flags (|x - gate.x| <= half)
- * ramps:     [{ d, x, len, w, h }]                               a wedge rising from d to d + len, w wide, lip h high
+ * ramps:     [{ kind, line, d, x, len, w, h, side }]             folded kickers, banked hips and cliff drops
+ * rails:     [{ id, kind, line, d, x, len, endX, h }]            top is h above the snow, x interpolates along len
+ * zones:     [{ id, name, d, end }]                              checkpoints are the four interior boundaries
  * moguls:    [{ d, x, r, h }]                                    round bumps
  * obstacles: [{ d, x, r, kind: 'tree'|'rock', tall, scale, v }]  crash on touch; `tall` = height you would have to clear;
  *            shave: 'near' | 'far' marks the close-shave pairs planted beside the racing line
  * decor:     [{ kind, d, x, ... }]                               scenery that never collides (far trees, chalets, lift)
  * lineX(d):  the racing line: smooth S-curves through every gate and straight over every ramp
  */
-export function generateCourse(seed = 1) {
+export function generateCourse(rawSeed = 1) {
+  const seed = normalizeSeed(rawSeed);
   const r = rng(seed * 7919 + 17);
   const range = (a, b) => a + r() * (b - a);
   const length = COURSE_LENGTH;
-  const gates = [], ramps = [], moguls = [], obstacles = [], decor = [], mogulFields = [];
+  const gates = [], ramps = [], rails = [], moguls = [], obstacles = [], decor = [], mogulFields = [];
   const layout = LAYOUTS[seed] || LAYOUTS[1];
   const RAMP_AFTER = new Set(layout.ramps), MOGULS_AFTER = new Set(layout.moguls);
 
+  const makeRamp = (kind, d, x, line, side) => {
+    const dim = kind === 'drop' ? [13, 6.4, 3.8] : kind === 'hip' ? [10, 7.2, 3.4] : [10, 9.5, 3.3];
+    return { kind, d, x, line, side, len: dim[0], w: line === 'side' ? Math.min(6, dim[1]) : dim[1], h: dim[2] };
+  };
+
+  const railKinds = { summit: ['origami', 'fence'], forest: ['log', 'log', 'fence'], park: ['origami', 'fence'], gorge: ['bridge', 'fence'], schuss: ['fence', 'origami'] };
+  function addRail(rd, len, x, endX, line) {
+    const zone = zoneAt(rd).id, choices = railKinds[zone];
+    const index = (rails.length + seed % choices.length) % choices.length;
+    const kind = zone === 'park' && line === 'main' ? 'origami' : choices[index];
+    const h = { log: 0.68, origami: 0.85, fence: 1.0, bridge: 1.15 }[kind];
+    const rail = { kind, d: rd, x, len, endX, h, line };
+    rails.push(rail);
+    return rail;
+  }
   // gates, with a ramp in the long gap after some of them and mogul fields between others
+  const mainFeatures = new Map();
   let d = 84, side = r() < 0.5 ? -1 : 1, i = 0, afterRamp = null;
   while (d < length - 70) {
     // the gate after a ramp sits close to where the flight comes down (there is little steering in the air)
-    const x = afterRamp ? afterRamp.x + (centreX(d) - centreX(afterRamp.d)) * 0.5 + side * range(1, 3) : centreX(d) + side * range(3.5, 7.5);
+    let x = afterRamp ? afterRamp.x + side * range(0.3, 1.3) : centreX(d) + side * range(3.5, 7.5);
+    x = Math.max(centreX(d) - 8, Math.min(centreX(d) + 8, x));
+    const previous = gates.at(-1);
+    if (previous) {
+      const reach = (d - previous.d) * 0.33;
+      x = Math.max(previous.x - reach, Math.min(previous.x + reach, x));
+    }
     gates.push({ d, x, half: GATE_HALF, color: i % 2 ? 'blue' : 'red', i });
     afterRamp = null;
-    if (RAMP_AFTER.has(i) && d + 130 < length - 60) {
+    const park = zoneAt(d).id === 'park';
+    if ((i === 0 || RAMP_AFTER.has(i % 21) || (park && i % 2 === 0)) && d + 150 < length - 60) {
       const rd = d + 36;
-      afterRamp = { d: rd, x: centreX(rd + 6) + range(-2, 2), len: 10, w: 9.5, h: 3.3 };
+      const kind = i === 0 || ramps.length % 3 === 0 ? 'kicker' : zoneAt(rd).id === 'summit' || zoneAt(rd).id === 'gorge' ? 'drop' : 'hip';
+      // The gate and takeoff are close enough sideways to carve from one to the other.
+      const lipX = Math.max(x - 9, Math.min(x + 9, centreX(rd + 6) + range(-2, 2)));
+      afterRamp = makeRamp(kind, rd, lipX, 'main', side);
       ramps.push(afterRamp);
-      d += 128;
+      mainFeatures.set(i, afterRamp);
+      d += park ? 190 : 148;
+    } else if (i > 2 && !MOGULS_AFTER.has(i % 21) && (park || i % 3 === 0) && d + 140 < length - 60) {
+      const rd = d + 34, xRail = Math.max(x - 7, Math.min(x + 7, centreX(rd + 16)));
+      afterRamp = addRail(rd, 35, xRail, xRail, 'main');
+      mainFeatures.set(i, afterRamp);
+      d += 134;
     } else {
-      if (MOGULS_AFTER.has(i)) mogulFields.push([d + 10, d + 50]);
+      if (MOGULS_AFTER.has(i % 21) && !park) mogulFields.push([d + 10, d + 50]);
       d += range(58, 68);
     }
     side = -side; i++;
   }
+  // the racing line: an S-curve from each gate to the next, straight over each ramp and on under its flight
+  // (obstacles and every standing pole keep clear of it; the dashes printed on the snow follow it)
+  const way = gates.map(({ d, x }) => ({ d, x }));
+  for (const p of mainFeatures.values()) {
+    const runout = p.endX != null ? 48 : zoneAt(p.d - 36).id === 'park' ? 94 : 54;
+    way.push({ d: p.d - 4, x: p.x }, { d: p.d + p.len + runout, x: p.x });
+  }
+  way.sort((a, b) => a.d - b.d);
+  way.push({ d: length, x: centreX(length) });
+  const lineX = (dd) => {
+    if (!way.length) return centreX(dd);
+    if (dd <= way[0].d) return way[0].x + (centreX(dd) - centreX(way[0].d));
+    let lo = 0, hi = way.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (way[mid].d < dd) lo = mid; else hi = mid;
+    }
+    const a = way[lo], b = way[hi];
+    return a.x + (b.x - a.x) * smooth(a.d, b.d, dd);
+  };
   for (const [a, b] of mogulFields) {
     let row = 0;
     for (let md = a; md < b; md += 6.2, row++) {
       for (let k = -2; k <= 2; k++) {
         if (r() < 0.2) continue;
         const mx = centreX(md) + k * 5.4 + (row % 2 ? 2.7 : 0) + range(-0.7, 0.7);
+        if (Math.abs(mx - lineX(md)) < 5) continue;
         moguls.push({ d: md + range(-0.8, 0.8), x: mx, r: range(1.7, 2.2), h: range(0.5, 0.75) });
       }
     }
   }
 
-  // the racing line: an S-curve from each gate to the next, straight over each ramp and on under its flight
-  // (obstacles and every standing pole keep clear of it; the dashes printed on the snow follow it)
-  const way = [...gates.map((g) => ({ d: g.d, x: g.x })), ...ramps.flatMap((p) => [{ d: p.d - 4, x: p.x }, { d: p.d + p.len + 44, x: p.x }])].sort((a, b) => a.d - b.d);
-  const lineX = (dd) => {
-    if (!way.length) return centreX(dd);
-    if (dd <= way[0].d) return way[0].x + (centreX(dd) - centreX(way[0].d));
-    for (let k = 0; k < way.length - 1; k++) {
-      const a = way[k], b = way[k + 1];
-      if (dd <= b.d) return a.x + (b.x - a.x) * smooth(a.d, b.d, dd);
+  // In the long gaps there is a choice: take the printed line, or peel off to a bank feature.
+  // The park builds both at once, with rails laid in the runout to catch the landing.
+  // The opening offers a rail before the first gate, leaving the starting lane free for steering.
+  const openingX = lineX(42) < 0 ? 10 : -10;
+  addRail(30, 24, openingX, openingX, 'side');
+  for (let j = 0; j < gates.length - 1; j++) {
+    const a = gates[j], main = mainFeatures.get(j);
+    const park = zoneAt(a.d).id === 'park';
+    const rd = a.d + 16, mid = rd + 14;
+    const bankSide = lineX(mid) > centreX(mid) ? -1 : 1;
+    const bank = (dd) => centreX(dd) + bankSide * 11.6;
+    if (main && main.endX == null) {
+      if (j > 0 && (park || j % 3 !== 1)) ramps.push(makeRamp(j % 2 ? 'hip' : 'drop', rd + 8, bank(rd + 8), 'side', bankSide));
+      // An optional landing rail on the bank opposite the main kicker.
+      const landD = a.d + 90;
+      const landSide = lineX(landD + 14) > centreX(landD + 14) ? -1 : 1;
+      addRail(landD, 32, centreX(landD) + landSide * 11.6, centreX(landD + 32) + landSide * 11.6, 'side');
+      if (park) addRail(landD + 5, 32, main.x, main.x, 'main');
+    } else if (main) {
+      // A bank kicker can be taken instead of the stand-alone main rail.
+      ramps.push(makeRamp('kicker', rd + 8, bank(rd + 8), 'side', bankSide));
+    } else if (j % 3 === 1) {
+      addRail(rd, 28, bank(rd), bank(rd + 28), 'side');
+    } else if (j % 2 === 0) {
+      ramps.push(makeRamp(j % 4 === 0 ? 'drop' : 'hip', rd, bank(rd), 'side', bankSide));
     }
-    return way[way.length - 1].x;
-  };
+  }
+  ramps.sort((a, b) => a.d - b.d);
+  rails.sort((a, b) => a.d - b.d);
+  rails.forEach((p, id) => { p.id = id; });
+
+  const clearOfFeatures = (dd, x, margin = 0) =>
+    !ramps.some((p) => dd >= p.d - 25 && dd <= p.d + p.len + 96 && Math.abs(x - p.x) < p.w / 2 + 2.8 + margin) &&
+    !rails.some((p) => dd >= p.d - 10 && dd <= p.d + p.len + 42 && Math.abs(x - railX(p, dd)) < 3.2 + margin);
   const inField = (dd) => mogulFields.some(([a, b]) => dd > a - 6 && dd < b + 6);
-  const nearRamp = (dd) => ramps.some((p) => dd > p.d - 26 && dd < p.d + p.len + 96);
+  const nearRamp = (dd) => ramps.some((p) => p.line === 'main' && dd > p.d - 26 && dd < p.d + p.len + 96);
   const nearGate = (dd) => gates.some((g) => Math.abs(g.d - dd) < 9);
 
   // on-piste obstacles: small pines and rocks, never on the racing line, never where a jump lands
@@ -128,7 +230,7 @@ export function generateCourse(seed = 1) {
       let x = 0, ok = false;
       for (let tries = 0; tries < 12 && !ok; tries++) {
         x = centreX(dd) + range(-(HALF_W - 2), HALF_W - 2);
-        ok = Math.abs(x - lineX(dd)) > 5.2;
+        ok = Math.abs(x - lineX(dd)) > 5.2 && clearOfFeatures(dd, x, 1) && !nearGate(dd) && !nearRamp(dd);
       }
       if (!ok) continue;
       const rock = r() < 0.4;
@@ -147,7 +249,7 @@ export function generateCourse(seed = 1) {
     const make = (dd, x, rock) => (rock
       ? { d: dd, x, r: 1.0, kind: 'rock', tall: 1.0, scale: qr(0.9, 1.15), v: Math.floor(q() * 3), shave: 'near' }
       : { d: dd, x, r: 0.8, kind: 'tree', tall: 3.2, scale: qr(0.6, 0.78), v: Math.floor(q() * 6), shave: 'near' });
-    const fits = (dd, x) => Math.abs(x - centreX(dd)) < HALF_W - 1.2 && !obstacles.some((o) => Math.abs(o.d - dd) < 7 && Math.abs(o.x - x) < 4.5);
+    const fits = (dd, x) => clearOfFeatures(dd, x, 1.3) && Math.abs(x - centreX(dd)) < HALF_W - 1.2 && !obstacles.some((o) => Math.abs(o.d - dd) < 7 && Math.abs(o.x - x) < 4.5);
     for (let k = 1; k < gates.length - 1; k++) {                       // (the first two gates are a clean warm-up)
       const a = gates[k], b = gates[k + 1];
       if (b.d - a.d > 90) continue;                                    // a ramp and its flight fill this gap
@@ -158,38 +260,50 @@ export function generateCourse(seed = 1) {
         if (!fits(near.d, near.x)) continue;
         obstacles.push(near);
         const far = make(d2, near.x + (lineX(d2) - lineX(dd)) + sd * (near.r + (partnerRock ? 1.0 : 0.8) + gap), partnerRock);
-        if (Math.abs(far.x - centreX(far.d)) < HALF_W + 1 && !obstacles.some((o) => o !== near && Math.abs(o.d - far.d) < 5 && Math.abs(o.x - far.x) < 3.5)) { far.shave = 'far'; obstacles.push(far); }
+        if (clearOfFeatures(far.d, far.x, 1.3) && Math.abs(far.x - centreX(far.d)) < HALF_W + 1 && !obstacles.some((o) => o !== near && Math.abs(o.d - far.d) < 5 && Math.abs(o.x - far.x) < 3.5)) { far.shave = 'far'; obstacles.push(far); }
         break;
       }
     }
   }
 
   // the forest beside the piste: the first rows can be hit, the rest is scenery
-  for (let fd = -90; fd < length + 170; fd += 4.2) {
+  const treeSpacing = { summit: 9, forest: 3.9, park: 13, gorge: 10, schuss: 16 };
+  for (let fd = -90; fd < length + 170; fd += treeSpacing[zoneAt(fd).id]) {
     for (const s of [-1, 1]) {
       const n = 1 + (r() < 0.75 ? 1 : 0) + (r() < 0.35 ? 1 : 0);
       for (let k = 0; k < n; k++) {
         const dd = fd + range(-2, 2), u = HALF_W + 3.5 + Math.pow(r(), 1.35) * 34;
         const x = centreX(dd) + s * u, scale = range(0.8, 1.3) * (1 + Math.min(0.5, (u - HALF_W) / 60));
+        if (!clearOfFeatures(dd, x, 1.8) || Math.abs(x - lineX(dd)) < 4) continue;
         const tree = { d: dd, x, r: 0.9, kind: 'tree', tall: 5, scale, v: Math.floor(r() * 6) };
         if (u < EDGE + 1.5 && dd > 20 && dd < length + 40) obstacles.push(tree); else decor.push(tree);
       }
     }
   }
   // a few rocks at the piste edge
-  for (let k = 0; k < 26; k++) {
+  for (let k = 0; k < 96; k++) {
     const dd = range(40, length - 20), s = r() < 0.5 ? -1 : 1;
     decor.push({ kind: 'rock', d: dd, x: centreX(dd) + s * (EDGE + range(3, 10)), scale: range(1.2, 2.2), v: Math.floor(r() * 3) });
   }
   // chalets on the banks, a lift up the right side, bunting at the start, the ramps and the finish
-  [[110, -1], [395, 1], [655, -1], [930, 1], [1210, -1], [1500, 1]].forEach(([cd, s], k) => {
-    decor.push({ kind: 'chalet', d: cd, x: centreX(cd) + s * (EDGE + 13), side: s, v: k });
-  });
+  const chaletSites = [110, 660, 1420, 2210, 2475, 3170, 3790, 3940, 3990, 4080, 4150, 4245, 4390, 4435, 4560, 4630, 4760, 4900, 4940, 5090, 5180, 5290, 5390, 5480, 5850, 6360, 6630];
+  for (const [i, cd] of chaletSites.entries()) {
+    const s = i % 2 ? 1 : -1;
+    decor.push({ kind: 'chalet', d: cd, x: centreX(cd) + s * (zoneAt(cd).id === 'gorge' ? 21 + range(0, 7) : EDGE + 13), side: s, v: s > 0 ? 1 : 0 });
+  }
+  // The ridge gets exposed tors, and bright pairs of race pennants mark the open final schuss.
+  for (let rd = 70; rd < 1120; rd += 70) {
+    const s = rd % 140 ? -1 : 1;
+    decor.push({ kind: 'rock', d: rd, x: centreX(rd) + s * range(29, 43), scale: range(3, 5), v: Math.floor(r() * 3) });
+  }
+  for (let pd = 5560; pd < length - 20; pd += 94) {
+    for (const side of [-1, 1]) decor.push({ kind: 'pennant', d: pd, x: centreX(pd) + side * 18, h: 5, side });
+  }
   for (let ld = -40; ld < length + 150; ld += 105) decor.push({ kind: 'tower', d: ld, x: centreX(ld) + EDGE + 7 });
   decor.push({ kind: 'bunting', d: 10, x: centreX(10), w: HALF_W + 2 });
   // ramps: bunting runs down both sides of the landing (never across the flight path), a crowd by the kicker, tall
   // pennants well outside the lip corners and small flags where the ramp starts
-  for (const p of ramps) for (const s of [-1, 1]) {
+  for (const p of ramps.filter((p) => p.line === 'main')) for (const s of [-1, 1]) {
     for (const [a, b] of [[8, 36], [36, 64]]) {
       const d0 = p.d + p.len + a, d1 = p.d + p.len + b;
       decor.push({ kind: 'bunting', side: s, d: d0, x: centreX(d0) + s * (EDGE + 4), d1, x1: centreX(d1) + s * (EDGE + 4), h: 5.2 });
@@ -200,12 +314,15 @@ export function generateCourse(seed = 1) {
   decor.push({ kind: 'bunting', d: length - 45, x: centreX(length - 45), w: HALF_W + 2 });
   decor.push({ kind: 'crowd', d: length - 14, x: centreX(length - 14) - (HALF_W + 3), side: -1 });
   decor.push({ kind: 'crowd', d: length - 10, x: centreX(length - 10) + (HALF_W + 3), side: 1 });
-  for (const p of ramps) decor.push({ kind: 'crowd', d: p.d + 4, x: p.x - (p.w / 2 + 7), side: -1 });
+  for (const p of ramps.filter((p) => p.line === 'main')) decor.push({ kind: 'crowd', d: p.d + 4, x: p.x - (p.w / 2 + 7), side: -1 });
   // the piste edge: marker poles every 14 m (orange discs on the right, blue on the left), runs of orange safety
   // net (an accordion-folded strip) beside every ramp and landing and on the outside of the bends
-  for (let pd = 28; pd < length - 6; pd += 14) for (const s of [-1, 1]) decor.push({ kind: 'post', side: s, d: pd, x: centreX(pd) + s * (HALF_W + 1.3) });
+  for (let pd = 28; pd < length - 6; pd += 14) for (const s of [-1, 1]) {
+    const sideOffset = Math.max(HALF_W + 1.3, s * (lineX(pd) - centreX(pd)) + POLE_CLEAR + 0.1);
+    decor.push({ kind: 'post', side: s, d: pd, x: centreX(pd) + s * sideOffset });
+  }
   const NET = 3.4, netRuns = [];
-  for (const p of ramps) for (const s of [-1, 1]) netRuns.push([p.d - 14, p.d + p.len + 70, s]);
+  for (const p of ramps.filter((p) => p.line === 'main')) for (const s of [-1, 1]) netRuns.push([p.d - 14, p.d + p.len + 70, s]);
   for (let nd = 130; nd < length - 80; nd += 46) {
     const bend = centreX(nd + 20) - centreX(nd - 20);
     if (Math.abs(bend) > 1.6 && !nearRamp(nd)) netRuns.push([nd - 15, nd + 15, bend > 0 ? -1 : 1]);
@@ -225,9 +342,11 @@ export function generateCourse(seed = 1) {
 
   obstacles.sort((a, b) => a.d - b.d);
   moguls.sort((a, b) => a.d - b.d);
-  const course = { seed, length, gates, ramps, moguls, obstacles, decor, mogulFields, lineX, poles: standingPoles(gates, decor) };
+  const course = { seed, length, zones: ZONES, checkpoints: ZONES.slice(1), rails, gates, ramps, moguls, obstacles, decor, mogulFields, lineX, poles: standingPoles(gates, decor) };
   // buckets (10 m) so the per-step lookups stay cheap
   course.mogulCells = bucket(moguls, 3); course.obstacleCells = bucket(obstacles, 2);
+  course.rampCells = bucket(ramps, 1, true);
+  course.railCells = bucket(rails, 0, true);
   return course;
 }
 
@@ -247,10 +366,10 @@ export function standingPoles(gates, decor) {
 export const GATE_POLE = 0.3;       // a gate pole's centre stands this far outside the gap
 
 const CELL = 10;
-function bucket(items, pad) {
+function bucket(items, pad, span = false) {
   const cells = new Map();
   for (const it of items) {
-    for (let c = Math.floor((it.d - pad) / CELL); c <= Math.floor((it.d + pad) / CELL); c++) {
+    for (let c = Math.floor((it.d - pad) / CELL); c <= Math.floor((it.d + (span ? it.len : 0) + pad) / CELL); c++) {
       if (!cells.has(c)) cells.set(c, []);
       cells.get(c).push(it);
     }
@@ -268,11 +387,26 @@ export function rampProfile(t) {
   return t < RAMP_FOLD.t ? (RAMP_FOLD.h * t) / RAMP_FOLD.t : RAMP_FOLD.h + ((1 - RAMP_FOLD.h) * (t - RAMP_FOLD.t)) / (1 - RAMP_FOLD.t);
 }
 
+/** Actual deck height, including the lateral bank on a hip and the shallow top of a cliff. */
+export function rampHeight(p, d, x) {
+  const t = Math.min(1, Math.max(0, (d - p.d) / p.len));
+  if (p.kind === 'drop') return p.h * (t < 0.72 ? t * 1.16 : 0.8352 + (t - 0.72) * (0.1648 / 0.28));
+  if (p.kind === 'hip') {
+    const bank = Math.min(1, Math.max(0, 0.5 + p.side * (x - p.x) / p.w));
+    const rise = t < 0.4 ? t * 0.5 : t < 0.7 ? 0.2 + (t - 0.4) : 0.5 + (t - 0.7) / 0.6;
+    return p.h * rise * (0.73 + 0.54 * bank);
+  }
+  return p.h * rampProfile(t);
+}
+
+const EMPTY = [];
+const nearbyRamps = (course, d) => course.rampCells ? (course.rampCells.get(cellOf(d)) || EMPTY) : course.ramps;
+
 /** Height of what is built on the slope at (d, x): ramps and moguls, 0 on plain snow. */
 export function featureHeight(course, d, x) {
   let h = 0;
-  for (const p of course.ramps) {
-    if (d >= p.d && d <= p.d + p.len && Math.abs(x - p.x) <= p.w / 2) h = Math.max(h, p.h * rampProfile((d - p.d) / p.len));
+  for (const p of nearbyRamps(course, d)) {
+    if (d >= p.d && d <= p.d + p.len && Math.abs(x - p.x) <= p.w / 2) h = Math.max(h, rampHeight(p, d, x));
   }
   const cell = course.mogulCells.get(cellOf(d));
   if (cell) for (const m of cell) {
@@ -284,7 +418,7 @@ export function featureHeight(course, d, x) {
 
 /** The ramp under (d, x), or null. */
 export function rampAt(course, d, x) {
-  for (const p of course.ramps) if (d >= p.d - 0.5 && d <= p.d + p.len + 0.5 && Math.abs(x - p.x) <= p.w / 2) return p;
+  for (const p of nearbyRamps(course, d)) if (d >= p.d - 0.5 && d <= p.d + p.len + 0.5 && Math.abs(x - p.x) <= p.w / 2) return p;
   return null;
 }
 
