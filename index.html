@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Paper Ski</title>
 <link rel="icon" href="data:,">
+<!-- the printed art the world folds into its cards (src/art.js): fetched alongside the script (CORS mode, as three's loader asks) -->
+<link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/sky-alpine-range.webp">
+<link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/tex-paper-watercolor-pine.webp">
+<link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/tex-paper-kraft.webp">
+<link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/tex-paper-linen.webp">
+<link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/banner-finish-arch.webp">
 <style>
   :root { --cream: #f3ead6; --red: #d6453a; --blue: #2f5fb5; --ink: #33304a; --shadow: rgba(52, 60, 130, 0.34);
     --font: "Arial Rounded MT Bold", "Trebuchet MS", "Verdana", "DejaVu Sans", system-ui, sans-serif;
@@ -122,6 +128,20 @@
   .logo { font-family: var(--display); font-size: 3.6em; line-height: 0.95; letter-spacing: 0.02em; display: flex; justify-content: center; gap: 0.28em; flex-wrap: wrap; }
   .logo span { color: var(--blue); text-shadow: 0.045em 0.06em 0 #fff8e6, 0.09em 0.12em 0 var(--shadow); transform: rotate(-2deg); }
   .logo .ski { color: var(--red); transform: rotate(2deg); } .logo.small { font-size: 2.8em; }
+  /* the key-art poster (Ashe's print, public/art/): taped on a white card beside the title card (the art under its
+     lettering), or above the card on a phone held upright (the lettering and the skier: the card drops its own logo).
+     hud.js posterLayout() sizes it so it never touches the card. Crisp offset shadow, folds up like the card. */
+  #poster { position: absolute; margin: 0; padding: 0.4em; background: #fffaf0 var(--sheet, none); background-blend-mode: multiply;
+    outline: 0.09em solid rgba(60, 40, 30, 0.45); box-shadow: 0.2em 0.28em 0 var(--shadow); visibility: hidden;
+    transform: perspective(60em) rotateX(-80deg) rotate(-2.2deg); transform-origin: 50% 100%; }
+  #poster.show { visibility: visible; transform: perspective(60em) rotateX(0) rotate(-2.2deg); transition: transform 0.6s cubic-bezier(0.3, 1.7, 0.5, 1) 0.1s; }
+  #poster.top { padding: 0.32em; transform: perspective(60em) rotateX(-80deg) rotate(1.2deg); } #poster.top.show { transform: perspective(60em) rotateX(0) rotate(1.2deg); }
+  #poster img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 100%; outline: 0.06em solid rgba(60, 40, 30, 0.35); }
+  #poster.top img { object-position: 50% 0; }
+  #poster .tape { position: absolute; top: -0.5em; left: 10%; width: 3.4em; height: 1.1em; background: #f4ead0; opacity: 0.88; rotate: -7deg;
+    box-shadow: 0.05em 0.07em 0 rgba(52, 60, 130, 0.2); clip-path: polygon(0 6%, 8% 0, 18% 8%, 30% 0, 44% 7%, 58% 0, 72% 8%, 86% 0, 100% 6%, 97% 50%, 100% 94%, 88% 100%, 74% 92%, 60% 100%, 46% 93%, 32% 100%, 18% 92%, 6% 100%, 0 94%, 3% 50%); }
+  #poster .tape.b { left: auto; right: 10%; rotate: 6deg; }
+  #title.poster-top .logo { display: none; }
   .sub { margin: 0.35em 0 0.6em; color: #7a5a44; font-size: 0.95em; letter-spacing: 0.08em; text-transform: uppercase; }
   /* the run-select row: three small cards, each a cut-paper picture of its light, its name and its best */
   .runs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6em; margin: 0 -0.5em 0.3em; }

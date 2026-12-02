@@ -17,6 +17,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as P2 from './papercraft/lib/paperkit-2d.js';
 import { paperMaterial, makeCard, PAPER_LIGHT } from './papercraft/lib/paperkit-3d.js';
 import { THEMES } from './themes.js';
+import { imageOf, detailOf, tilePrint } from './art.js';
 import { baseY, centreX, SLOPE, HALF_W, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
 
 export const COL = {
@@ -48,8 +49,21 @@ function sheetTextures(renderer, { color, seed = 7, unitsPerTile = 6, strength =
   return { sheet, map, normalMap: nrm, unitsPerTile };
 }
 
-export function buildWorld({ renderer, scene, course, test = false, onFlap = null, theme = THEMES.morning }) {
+export function buildWorld({ renderer, scene, course, test = false, onFlap = null, theme = THEMES.morning, art = {} }) {
   PAPER_LIGHT.leak.value.set(theme.shadow);
+  // Ashe's printed art (art.js): each is optional; without it the piece prints the way it always did.
+  // kraft fibre, linen tooth and watercolour bloom go in as GRAIN only (detailOf: the colour taken out), so every card
+  // keeps its own ink and the course reads exactly as before, only more like real paper close up.
+  const kraftGrain = detailOf(imageOf(art.kraft), { gain: 2.6 });
+  const pineGrain = detailOf(imageOf(art.pine), { gain: 1.5 });
+  const linenTooth = detailOf(imageOf(art.linen), { gain: 1.25, centre: 254 });
+  const cloth = imageOf(art.banner);
+  /** A kraft card's base: the flat kraft colour with the kraft print's fibre in it (the old felt mottle without it). */
+  const kraftBase = (P, color, felt = 0.45) => {
+    P.fill(color);
+    if (kraftGrain) P.draw((g) => tilePrint(g, kraftGrain, { units: 3.4, mode: 'soft-light', rect: [P.box.x0 - 1, P.box.y0 - 1, P.box.w + 2, P.box.h + 2] }));
+    else if (felt) P.felt(felt);
+  };
   PAPER_LIGHT.trans.value = 0.12; PAPER_LIGHT.transTint.value.set('#fff1dc');
   const paper = sheetTextures(renderer, { color: '#f6efe2', seed: 7, unitsPerTile: 2.4 });
   const r = rng(course.seed * 131 + 5);
@@ -64,6 +78,9 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   const snowTex = sheetTextures(renderer, { color: '#f6f4ee', seed: 11, unitsPerTile: 7, strength: 1.1, fibres: 0, mottle: 0, grain: 0.004, tooth: 0.008, inclusions: 0,
     draw: (g, S) => {
       const q = rng(5);
+      // the linen tooth of the sheet: a faint multiply of the linen print's weave (pits a little darker, the rest
+      // untouched), under everything printed on the snow. It also goes into the normal map below.
+      if (linenTooth) { g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = g.createPattern(linenTooth, 'repeat'); g.fillRect(0, 0, S, S); g.restore(); }
       g.lineCap = 'round';
       // long soft fibres of the sheet (pale lilac and white, wrapped so the tile repeats cleanly)
       for (let i = 0; i < 150; i++) {
@@ -306,6 +323,8 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         P.draw((g) => { g.fillStyle = 'rgba(16,40,52,0.2)'; g.beginPath(); g.moveTo(0, t.y0); g.lineTo(t.w + 0.1, t.y0); g.lineTo(0, t.top + 0.25); g.fill();
           g.strokeStyle = 'rgba(255,250,220,0.35)'; g.lineWidth = 0.03; g.beginPath(); g.moveTo(0, t.y0 + 0.05); g.lineTo(0, t.top); g.stroke(); });
       });
+      // the watercolour wash of the pine print, in each tier's own green (the trunk stays plain card)
+      if (pineGrain) P.draw((g) => { g.beginPath(); for (const t of T) { g.moveTo(-t.w - 0.1, t.y0); g.lineTo(t.w + 0.1, t.y0); g.lineTo(0, t.top + 0.25); g.closePath(); } tilePrint(g, pineGrain, { units: 3.6, mode: 'soft-light', offset: [seed * 0.37, 0] }); });
       // a cap of paper snow on the top tier
       const t = T[tiers - 1], k = 0.42;
       P.layer([[-t.w * k, H - (H - t.y0) * k], [-t.w * k * 0.4, H - (H - t.y0) * k * 1.25], [0, H - (H - t.y0) * k * 0.95], [t.w * k * 0.5, H - (H - t.y0) * k * 1.3], [t.w * k, H - (H - t.y0) * k], [0, H + 0.2]], '#f7f4ec', { lip: 0.6, shadow: 1, depth: 1.2 });
@@ -525,7 +544,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const railPts = [[-0.9, sink], [L + 0.12, sink], [L + 0.12, p.h + rt], [L - 0.7, p.h + rt], [Z1, H1 + r1], [0, r0], [-0.9, 0.12]];
     const topAt = (u) => (u <= 0 ? r0 + (u / 0.9) * (r0 - 0.12) : u < Z1 ? r0 + (H1 + r1 - r0) * (u / Z1) : H1 + r1 + (p.h + rt - H1 - r1) * Math.min(1, (u - Z1) / (L - 0.7 - Z1)));
     const railPaint = (P) => {
-      P.fill('#c59a5c'); P.felt(0.45);
+      kraftBase(P, '#c59a5c', 0.45);
       P.draw((gg) => { gg.fillStyle = 'rgba(70,44,20,0.2)'; gg.beginPath(); gg.moveTo(0, sink); gg.lineTo(Z1, sink); gg.lineTo(Z1, H1); gg.lineTo(0, 0); gg.fill(); gg.beginPath(); gg.moveTo(Z1, sink); gg.lineTo(L, sink); gg.lineTo(L, p.h); gg.lineTo(Z1, H1); gg.fill(); });   // below the deck line: the flap's shaded foot
       P.layer((gg) => { gg.beginPath(); gg.moveTo(-0.9, 0.12); for (const u of [0, Z1, L - 0.7, L + 0.12]) gg.lineTo(u, topAt(u)); for (const u of [L + 0.12, L - 0.7, Z1, 0]) gg.lineTo(u, topAt(u) - 0.42); gg.lineTo(-0.9, -0.1); gg.fill(); }, COL.red, { lip: 0.7, shadow: 0.9 });
       P.layer((gg) => { for (let u = 0.9; u < L - 1.6; u += 1.55) { const y = p.h * rampProfile(u / L) + 0.02, k = (topAt(u) - 0.42 - y) * 0.92; if (k < 0.2) continue; gg.beginPath(); gg.moveTo(u, y + k * 0.1); gg.lineTo(u + 0.45, y + k * 0.1); gg.lineTo(u + 0.95, y + k * 0.5); gg.lineTo(u + 0.45, y + k * 0.9); gg.lineTo(u, y + k * 0.9); gg.lineTo(u + 0.5, y + k * 0.5); gg.fill(); } }, '#f6ecd2', { lip: 0.4, shadow: 0.5 });
@@ -535,7 +554,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       sd.rotation.y = Math.PI / 2; sd.position.x = s * (hw + 0.02); g.add(sd);   // u of the outline runs downhill (-z)
     }
     // the drop under the lip (seen when you look back up the hill)
-    const lip = card([[-hw, sink], [hw, sink], [hw, p.h], [-hw, p.h]], (P) => { P.fill('#c59a5c'); P.felt(0.4); P.layer((gg) => mountain(gg, 0, 0.5, 4.2, p.h - 1.1), COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer((gg) => mountainSnow(gg, 0, 0.5, 4.2, p.h - 1.1), '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 28, contact: null, seed: 62 });
+    const lip = card([[-hw, sink], [hw, sink], [hw, p.h], [-hw, p.h]], (P) => { kraftBase(P, '#c59a5c', 0.4); P.layer((gg) => mountain(gg, 0, 0.5, 4.2, p.h - 1.1), COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer((gg) => mountainSnow(gg, 0, 0.5, 4.2, p.h - 1.1), '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 28, contact: null, seed: 62 });
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
     scene.add(g);
     // the way in: three red chevrons of card lying on the snow
@@ -550,7 +569,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   // small marker flags where each ramp starts, tall pennants well outside the lip corners (they show how high it is)
   {
     const markPts = [[-0.08, 0], [0.08, 0], [0.08, 1.75], [1.35, 2.2], [0.08, 2.65], [-0.08, 2.65]];
-    const mark = card(markPts, (P) => { P.fill(COL.kraft); P.layer([[0.08, 2.65], [1.35, 2.2], [0.08, 1.75]], COL.red, { lip: 0.8, shadow: 0.8 }); }, { pxPerUnit: 64, seed: 63 });
+    const mark = card(markPts, (P) => { kraftBase(P, COL.kraft, 0); P.layer([[0.08, 2.65], [1.35, 2.2], [0.08, 1.75]], COL.red, { lip: 0.8, shadow: 0.8 }); }, { pxPerUnit: 64, seed: 63 });
     const penn = {};
     for (const o of course.decor) {
       if (o.kind === 'rampflag') {
@@ -558,7 +577,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         addHinged(m, o.x, o.d, 0, 125, 0.3, 0, 0.9);
       } else if (o.kind === 'pennant') {
         const PHt = o.h, key = `${o.side}:${PHt.toFixed(2)}`;
-        penn[key] ||= card([[-0.11, 0], [0.11, 0], [0.11, PHt - 1.9], [2.5, PHt - 0.95], [0.11, PHt], [-0.11, PHt]], (P) => { P.fill(COL.kraft); P.layer([[0.11, PHt], [2.5, PHt - 0.95], [0.11, PHt - 1.9]], o.side < 0 ? COL.red : COL.blue, { lip: 0.8, shadow: 0.9 }); P.layer([[0.3, PHt - 0.55], [1.25, PHt - 0.95], [0.3, PHt - 1.35]], '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 48, seed: 65 });
+        penn[key] ||= card([[-0.11, 0], [0.11, 0], [0.11, PHt - 1.9], [2.5, PHt - 0.95], [0.11, PHt], [-0.11, PHt]], (P) => { kraftBase(P, COL.kraft, 0); P.layer([[0.11, PHt], [2.5, PHt - 0.95], [0.11, PHt - 1.9]], o.side < 0 ? COL.red : COL.blue, { lip: 0.8, shadow: 0.9 }); P.layer([[0.3, PHt - 0.55], [1.25, PHt - 0.95], [0.3, PHt - 1.35]], '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 48, seed: 65 });
         const m = new THREE.Mesh(penn[key].geometry, penn[key].material); m.castShadow = m.receiveShadow = true; m.name = 'pennant'; if (o.side < 0) m.scale.x = -1;   // the flag flies outward
         addHinged(m, o.x, o.d, 0, 135, 0.45, 0, 1.4);
       }
@@ -802,22 +821,29 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   }
 
   // ---- START and FINISH banners, the finish line -------------------------------------------------------------------
-  function banner(text, span, { h0 = 4.4, bh = 2.6, main = COL.red, seed = 120, checks = false } = {}) {
+  function banner(text, span, { h0 = 4.4, bh = 2.6, main = COL.red, seed = 120, checks = false, print = null } = {}) {
     const pw = 0.45, top = h0 + bh, arch = 0.5;
+    // how far the arch has risen at x (the band's top and bottom edges both follow it)
+    const archAt = (x) => { const k = [[-span - pw, 0], [-span * 0.5, 0.75], [0, 1], [span * 0.5, 0.75], [span + pw, 0]]; for (let i = 1; i < k.length; i++) if (x <= k[i][0]) { const [x0, a0] = k[i - 1], [x1, a1] = k[i]; return arch * (a0 + (a1 - a0) * (x - x0) / (x1 - x0)); } return 0; };
     const pts = [[-span - pw, 0], [-span + pw, 0], [-span + pw, h0], [-span * 0.5, h0 + arch * 0.75], [0, h0 + arch], [span * 0.5, h0 + arch * 0.75], [span - pw, h0], [span - pw, 0], [span + pw, 0],
       [span + pw, top], [span * 0.5, top + arch * 0.75], [0, top + arch], [-span * 0.5, top + arch * 0.75], [-span - pw, top]];
     return card(pts, (P) => {
-      P.fill(COL.kraft); P.felt(0.4);
+      kraftBase(P, COL.kraft, 0.4);
       P.layer((g) => { for (const s of [-1, 1]) for (let y = 0; y < 1.8; y += 0.6) { g.fillStyle = (y / 0.6) % 2 < 1 ? main : '#f3ead6'; g.fillRect(s * span - pw, y, pw * 2, 0.6); } }, main, { lip: 0.4, shadow: 0.5 });
       P.layer([[-span - pw, h0 + 0.05], [-span * 0.5, h0 + arch * 0.75 + 0.05], [0, h0 + arch + 0.05], [span * 0.5, h0 + arch * 0.75 + 0.05], [span + pw, h0 + 0.05], [span + pw, top - 0.05], [span * 0.5, top + arch * 0.75 - 0.05], [0, top + arch - 0.05], [-span * 0.5, top + arch * 0.75 - 0.05], [-span - pw, top - 0.05]], '#f3ead6', { lip: 0.8, shadow: 1.3, depth: 1.5 });
       P.layer((g) => { for (const s of [-1, 1]) { g.beginPath(); g.moveTo(s * (span + pw), h0 + 0.05); g.lineTo(s * (span * 0.62), h0 + arch * 0.6 + bh * 0.5); g.lineTo(s * (span + pw), top - 0.05); g.fill(); } }, main, { lip: 0.7, shadow: 1 });
       if (checks) P.layer((g) => { const c = 0.62; for (const s of [-1, 1]) for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2 === 0) g.fillRect(s * (span * 0.62) - (s > 0 ? 0 : 3 * c) + i * c - s * 0.4 * 0 - (s > 0 ? 3 * c + 0.5 : -0.5), h0 + arch * 0.6 + 0.12 + j * c, c, c); }, COL.ink, { lip: 0.2, shadow: 0.3 });
-      P.layer((g) => { g.save(); g.translate(0, h0 + arch + bh * 0.5 - 0.12); g.scale(1, -1); g.font = `900 ${bh * 0.72}px "Arial Black", "Arial Rounded MT Bold", Impact, "DejaVu Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 0, 0); g.restore(); }, main, { lip: 0.7, shadow: 1.2, depth: 1.4 });
-    }, { pxPerUnit: Math.min(40, 1900 / (span * 2 + 1)), seed, edgeWidth: 0.08 });
+      if (print) {
+        // a printed cloth (Ashe's FINISH banner) glued across the middle of the band: cut in thin upright strips that
+        // follow the rise of the arch, so it bends with the card, laid as one more layer with its own lip and shadow
+        const ch = bh - 0.42, cw = ch * print.width / print.height, N = 40, dx = cw / N, mid = h0 + 0.05 + (bh - 0.1) / 2;
+        P.layer((g) => { for (let i = 0; i < N; i++) { const x = -cw / 2 + i * dx, y = mid + archAt(x + dx / 2) + ch / 2; g.save(); g.translate(x, y); g.scale(1, -1); g.drawImage(print, (i / N) * print.width, 0, print.width / N + 0.5, print.height, 0, 0, dx + 0.012, ch); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#fcf0d6'; g.fillRect(0, 0, dx + 0.012, ch); g.restore(); } }, main, { lip: 0.7, shadow: 1.1, depth: 1.2 });   // (warmed to the cream of the card)
+      } else P.layer((g) => { g.save(); g.translate(0, h0 + arch + bh * 0.5 - 0.12); g.scale(1, -1); g.font = `900 ${bh * 0.72}px "Arial Black", "Arial Rounded MT Bold", Impact, "DejaVu Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 0, 0); g.restore(); }, main, { lip: 0.7, shadow: 1.2, depth: 1.4 });
+    }, { pxPerUnit: Math.min(print ? 56 : 40, (print ? 2600 : 1900) / (span * 2 + 1)), seed, edgeWidth: 0.08 });
   }
   const startCard = banner('START', 11, { h0: 6.2, bh: 2.0, main: COL.blue, seed: 121 }); startCard.name = 'start-banner';
   const startBanner = addHinged(startCard, centreX(15), 15, 0, 125, 0.9);
-  const finishCard = banner('FINISH', HALF_W + 1.5, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true }); finishCard.name = 'finish-banner';
+  const finishCard = banner('FINISH', HALF_W + 1.5, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true, print: cloth }); finishCard.name = 'finish-banner';
   const finishBanner = addHinged(finishCard, centreX(course.length), course.length + 0.5, 0, 150, 1);
   {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 64; const g = c.getContext('2d');
@@ -880,7 +906,27 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex })); m.position.set(0, yBase, z); place(m, order);
       return m;
     };
-    ridge(-1400, -420, 300, 470, 9, theme.ridges[0], theme.caps[0], 201, -18);
+    // the high range at the back: Ashe's origami mountains (folded paper peaks cut out of the skybox print), in the
+    // light of the run (theme.range: a re-dye of its paper, a multiply tint, a haze of the sky laid over it); the
+    // cut-paper ridge it replaces is the fallback. Opaque and alpha-cut (alphaTest), so it keeps its place in the
+    // backdrop's draw order; MSAA smooths the cut.
+    const rangeImg = imageOf(art.range);
+    if (rangeImg) {
+      const R = theme.range || {}, Wr = 5000, Hr = Wr * rangeImg.height / rangeImg.width;
+      let map = art.range;
+      if ((R.tint && R.tint !== '#ffffff') || R.haze || R.hue) {
+        const c = document.createElement('canvas'); c.width = rangeImg.width; c.height = rangeImg.height;
+        const g = c.getContext('2d'); g.drawImage(rangeImg, 0, 0);
+        const blend = (mode, color, alpha = 1) => { g.save(); g.globalCompositeOperation = mode; g.globalAlpha = alpha; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height); g.restore(); g.save(); g.globalCompositeOperation = 'destination-in'; g.drawImage(rangeImg, 0, 0); g.restore(); };
+        if (R.hue) blend('color', R.hue, R.hueAmount ?? 0.5);   // the paper re-dyed (its folds keep their light and shade)
+        if (R.tint && R.tint !== '#ffffff') blend('multiply', R.tint);
+        if (R.haze) { g.save(); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = R.amount ?? 0.3; g.fillStyle = R.haze; g.fillRect(0, 0, c.width, c.height); g.restore(); }
+        map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+      }
+      map.anisotropy = 4;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(Wr, Hr), new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, alphaToCoverage: !!renderer.getContext().getContextAttributes()?.antialias }));
+      m.name = 'far-range'; m.position.set(0, (R.top ?? 105) - Hr / 2, -1400); place(m, -18);
+    } else ridge(-1400, -420, 300, 470, 9, theme.ridges[0], theme.caps[0], 201, -18);
     ridge(-1250, -420, 200, 330, 12, theme.ridges[1], theme.caps[1], 202, -17, 0.72);
     ridge(-1100, -420, 130, 215, 15, theme.ridges[2], null, 203, -16);
     // the valley floor: pale snow hills with a paper forest printed on

@@ -16,8 +16,14 @@ import { createMobile, isMobile } from './mobile.js';
 import { createArcadeSfx, EVENT_SOUNDS } from './arcade-sfx.js';
 import { calloutFor } from './callouts.js';
 import { kmh } from './game/physics.js';
+import { loadArt, ART_FILES, POSTER } from './art.js';
 
 const params = new URLSearchParams(location.search);
+// Ashe's printed art (art.js): fetched while the renderer starts, waited for just before the world is folded (the
+// world prints it into its cards). A file that fails or is slow is left out; the game runs the same without it.
+// ?art=0 leaves it all out, ?art=range,poster uses only those (A/B review stills).
+const ART_PICK = params.get('art'), artOn = (k) => ART_PICK == null || (ART_PICK !== '0' && ART_PICK.split(',').includes(k));
+const artLoading = loadArt({ files: Object.fromEntries(Object.entries(ART_FILES).filter(([k]) => artOn(k))) });
 const TEST = params.get('test') === '1';
 // the run: one of three (its own course, meander and light), picked on the title card and remembered; ?run= / ?seed= / ?light= override
 const stored = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -63,7 +69,8 @@ const sfx = new PaperSound({ spacing: 0.28, spacingJitter: 0.1, falloff: 60 });
 let muted = false;
 const flap = (o) => { try { sfx.flap(o); } catch { /* audio is optional */ } };
 const arcade = createArcadeSfx(() => sfx.ctx, () => sfx.chain?.bus || null);   // through the kit's chain: one master, one mute
-const world = buildWorld({ renderer, scene, course, test: TEST, theme, onFlap: (it) => flap({ size: it.size, up: true, pan: Math.max(-1, Math.min(1, (it.x - game.skier.x) / 20)), distance: Math.max(0, it.d - game.skier.d) * 0.4 }) });
+const art = await artLoading;
+const world = buildWorld({ renderer, scene, course, test: TEST, theme, art, onFlap: (it) => flap({ size: it.size, up: true, pan: Math.max(-1, Math.min(1, (it.x - game.skier.x) / 20)), distance: Math.max(0, it.d - game.skier.d) * 0.4 }) });
 const skier = buildSkier({ scene, paper: world.paper, bib: RUN.id });
 const snowfall = theme.flakes ? buildSnowfall({ scene, count: theme.flakes, rnd: rng(seed * 31 + 7) }) : null;
 
@@ -73,7 +80,7 @@ const cam = createChaseCam();
 const mobileOn = isMobile(params);
 if (mobileOn) document.body.classList.add('touch');
 let sheetUrl = ''; try { sheetUrl = world.paper.sheet.toDataURL('image/png'); } catch { /* plain cards */ }
-const hud = createHUD({ sheetUrl, mobile: mobileOn, onPickRun: (id) => pickCard(id), onBack: () => toTitle(), onStamp: (grade) => { arcade.thump(grade === 'S' ? 1.4 : 1.1); if (grade === 'S' || grade === 'A') arcade.sting(grade === 'S' ? 4 : 3); flap({ size: 0.6, up: false }); shake = Math.max(shake, 0.1); } });
+const hud = createHUD({ sheetUrl, poster: artOn('poster') ? POSTER : '', mobile: mobileOn, onPickRun: (id) => pickCard(id), onBack: () => toTitle(), onStamp: (grade) => { arcade.thump(grade === 'S' ? 1.4 : 1.1); if (grade === 'S' || grade === 'A') arcade.sting(grade === 'S' ? 4 : 3); flap({ size: 0.6, up: false }); shake = Math.max(shake, 0.1); } });
 
 // ---- input ---------------------------------------------------------------------------------------------------------
 const keys = new Set(), held = new Set();
@@ -414,6 +421,8 @@ const hook = window.__game = {
       kmh: kmh(s.speed), grade: game.result ? game.result.grade : '', heading: r3(s.heading), air: r3(s.air), airTime: r3(s.airTime), spin: r3(s.spinA), spins: s.spins, bestSpin: game.bestSpin, crashes: game.crashes, countdown: r3(game.countdown), gates: course.gates.length, best: game.best };
   },
   lens: () => ({ ...LENS }),
+  /** Which of the printed art files arrived (art.js); the poster is the title card's <img>. */
+  art: () => ({ ...Object.fromEntries(Object.entries(art).map(([k, t]) => [k, !!t])), poster: hud.posterShown() }),
   camera() {
     const s = game.skier;
     return { behind: r3(s.d + camera.position.z), height: r3(camera.position.y - skier.worldPos.y), lateral: r3(camera.position.x - s.x), roll: r3(cam.roll), yaw: r3(cam.yaw), fov: r3(camera.fov),

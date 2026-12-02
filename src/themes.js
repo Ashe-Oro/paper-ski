@@ -10,6 +10,7 @@ export const THEMES = {
     ridges: ['#aeb4e4', '#8ea4dc', '#6f8fc9', '#dfe4f3'], caps: ['#f6f4f0', '#eef0f6'],
     cloud: '#f7f5ee', cloudShade: 'rgba(120,140,210,0.18)', clouds: 6,
     sun: { rim: '#f2b63a', disc: '#f8cf55', x: -640, y: 250, scale: 1 },
+    range: { tint: '#ffffff', top: 105 },   // the origami range at the back (art.js): hue (a 'color' re-dye), multiply tint, haze, top edge
     flakes: 0,
   },
   golden: {
@@ -19,6 +20,7 @@ export const THEMES = {
     ridges: ['#d79fb4', '#b384bd', '#8669b0', '#f6dccb'], caps: ['#ffe6cc', '#f9d3c0'],
     cloud: '#ffd3b4', cloudShade: 'rgba(214,90,110,0.24)', clouds: 5,
     sun: { rim: '#ffcf3f', disc: '#fff0a6', x: -760, y: 96, scale: 1.75 },
+    range: { hue: '#c2709c', hueAmount: 0.5, tint: '#ffe0cc', haze: '#f6a874', amount: 0.1, top: 105 },
     flakes: 0,
   },
   snowfall: {
@@ -28,6 +30,7 @@ export const THEMES = {
     ridges: ['#c5cbe8', '#abb8de', '#93a5d0', '#e7eaf5'], caps: ['#f8f8f6', '#f1f3f8'],
     cloud: '#eceef5', cloudShade: 'rgba(110,125,180,0.22)', clouds: 9,
     sun: { rim: '#dfe5f3', disc: '#f6f6ee', x: -420, y: 300, scale: 0.8 },
+    range: { tint: '#ffffff', haze: '#c4cfe4', amount: 0.42, top: 105 },
     flakes: 420,
   },
 };

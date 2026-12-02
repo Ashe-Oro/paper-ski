@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { burstShards } from './hud.js';
+import { burstShards, posterLayout, POSTER_CROP } from './hud.js';
 import { THEMES, themeFor } from './themes.js';
 import { RUNS } from './game/runs.js';
 import { contrast } from './callouts.js';
@@ -67,5 +67,33 @@ describe('the HUD layout check (scripts/hud-layout.mjs): the turbo prompt is doc
     expect(layoutProblems([{ name: 'a', x: -20, y: 10, w: 50, h: 20 }], W, H)[0]).toMatch(/^off screen: a/);
     expect(layoutProblems([{ name: 'a', x: 10, y: 10, w: 50, h: 20 }, { name: 'b', x: 30, y: 15, w: 50, h: 20 }], W, H)[0]).toMatch(/^overlap: a \/ b/);
     expect(layoutProblems([{ name: 'a', x: 10, y: 10, w: 50, h: 20 }, { name: 'b', x: 70, y: 10, w: 50, h: 20 }], W, H)).toEqual([]);
+  });
+});
+
+describe('the key-art poster on the title screen (posterLayout)', () => {
+  const sheetRect = (W, H, sheet) => ({ x: (W - sheet.w) / 2, y: (H - sheet.h) / 2, w: sheet.w, h: sheet.h });
+  const tilt = (p, deg = 2.4) => { const a = deg * Math.PI / 180, w = p.w * Math.cos(a) + p.h * Math.sin(a), h = p.h * Math.cos(a) + p.w * Math.sin(a); return { name: 'poster', x: p.x + p.w / 2 - w / 2, y: p.y + p.h / 2 - h / 2, w, h }; };
+  const cases = [
+    ['desktop 1280x720', 1280, 720, { w: 580, h: 442 }, 0, 'side'],
+    ['desktop 1920x1080', 1920, 1080, { w: 748, h: 570 }, 0, 'side'],
+    ['laptop 1366x768', 1366, 768, { w: 600, h: 455 }, 0, 'side'],
+    ['phone landscape 844x390 (touch buttons)', 844, 390, { w: 374, h: 380 }, 96, 'side'],
+    ['phone portrait 390x844 (no logo on the card)', 390, 844, { w: 359, h: 228 }, 0, 'top'],
+    ['tall phone 360x780', 360, 780, { w: 331, h: 232 }, 0, 'top'],
+  ];
+  for (const [name, W, H, sheet, bottom, mode] of cases) {
+    it(`${name}: ${mode}, on screen, clear of the card${bottom ? ' and the touch buttons' : ''} (tilt included)`, () => {
+      const p = posterLayout({ W, H, sheet, bottom });
+      expect(p.mode).toBe(mode);
+      const r = tilt(p);
+      expect(layoutProblems([{ name: 'title', ...sheetRect(W, H, sheet) }, r], W, H, 0)).toEqual([]);
+      if (bottom) expect(r.y + r.h).toBeLessThanOrEqual(H - bottom);
+      expect(p.w / p.h).toBeCloseTo(POSTER_CROP[mode], 5);
+      expect(p.w).toBeGreaterThanOrEqual(mode === 'side' ? 130 : 160);
+    });
+  }
+  it('stays off when there is no room for a readable print', () => {
+    expect(posterLayout({ W: 700, H: 400, sheet: { w: 600, h: 380 } }).mode).toBe('');   // a narrow gutter
+    expect(posterLayout({ W: 390, H: 600, sheet: { w: 359, h: 420 } }).mode).toBe('');   // a short portrait screen
   });
 });

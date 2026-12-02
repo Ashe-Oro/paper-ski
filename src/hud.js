@@ -54,7 +54,30 @@ function runSwatch(light) {
     <path d="M8 40l3-9 3 9zM86 37l3.4-10 3.4 10z" fill="#2f6b45"/>${flakes}</svg>`;
 }
 
-export function createHUD({ root = document.body, sheetUrl = '', mobile = false, onStamp = null, onPickRun = null, onBack = null } = {}) {
+/** The key-art poster's two crops: beside the card the art under the lettering (the card has its own logo), above
+ *  it (a phone held upright, where the card drops its logo) the lettering and the skier. Width / height of the box. */
+export const POSTER_CROP = { side: 0.85, top: 1.12 };
+/**
+ * Where the key-art poster goes on the title screen (pure: CSS px, the box before its small tilt). W, H: the
+ * viewport; sheet { w, h }: the title card, centred; top, bottom: insets to keep clear (safe area, touch buttons).
+ * Landscape: in the gutter left of the card (the skier stands in the right one), when a print at least 130 px wide
+ * fits with `margin` all round. Portrait: in the space above the card, when a strip at least 120 px tall fits.
+ * Otherwise mode '' (no poster). Never overlaps the card, never leaves the screen.
+ */
+export function posterLayout({ W, H, sheet, margin = 22, top = 0, bottom = 0 }) {
+  if (W >= H) {
+    const gutter = (W - sheet.w) / 2, room = H - top - bottom - 2 * margin;
+    const w = Math.min(gutter - 2 * margin, gutter * 0.8, room * 0.78 * POSTER_CROP.side, 320), h = w / POSTER_CROP.side;
+    if (w < 130 || h > room) return { mode: '', x: 0, y: 0, w: 0, h: 0 };
+    return { mode: 'side', x: (gutter - w) / 2, y: top + margin + (room - h) / 2, w, h };
+  }
+  const room = (H - sheet.h) / 2 - top - 2 * margin;
+  const w = Math.min(sheet.w * 0.92, room * POSTER_CROP.top), h = w / POSTER_CROP.top;
+  if (h < 120) return { mode: '', x: 0, y: 0, w: 0, h: 0 };
+  return { mode: 'top', x: (W - w) / 2, y: top + margin + (room - h) / 2, w, h };
+}
+
+export function createHUD({ root = document.body, sheetUrl = '', poster = '', mobile = false, onStamp = null, onPickRun = null, onBack = null } = {}) {
   const style = document.createElement('style'); style.textContent = calloutCss(); document.head.appendChild(style);
   const el = document.createElement('div');
   el.id = 'hud';
@@ -74,6 +97,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
     <div class="card" id="gate-arrow"><b>◀</b><span>GATE</span></div>
     <div id="flash">${burstShards().map((q) => `<i style="clip-path:polygon(${q.pts.map(([x, y]) => `${x.toFixed(1)}% ${y.toFixed(1)}%`).join(',')});background-color:${q.ink};--dx:${q.dx.toFixed(1)}vw;--dy:${q.dy.toFixed(1)}vh"></i>`).join('')}</div>
     <div id="count"></div>
+    ${poster ? '<figure id="poster"><img alt="Paper Ski: an origami skier in big air over paper mountains" decoding="async"><i class="tape"></i><i class="tape b"></i></figure>' : ''}
     <div class="sheet" id="title">
       <div class="logo"><span>PAPER</span><span class="ski">SKI</span></div>
       <p class="sub">a handmade downhill run</p>
@@ -119,6 +143,36 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
   const combo = $('#hud-combo'), comboB = $('#hud-combo b'), turbo = $('#turbo'), turboBar = $('#turbo i');
   const heroBox = $('#hero'), feed = $('#feed'), hint = $('#hint'), arrow = $('#gate-arrow'), flashEl = $('#flash'), stamp = $('#f-grade');
   const prompt = $('#turbo-prompt'), fuse = $('#turbo-prompt .fuse i'), runsBox = $('#runs');
+  // the key-art poster (Ashe's print): an <img> that is shown once it has loaded, and simply goes away if it fails
+  let posterEl = $('#poster'), posterMode = '', posterLoaded = false;
+  if (posterEl) {
+    const img = posterEl.querySelector('img');
+    img.addEventListener('error', () => { posterEl.remove(); posterEl = null; posterMode = ''; title.classList.remove('poster-top'); });
+    img.addEventListener('load', () => { posterLoaded = true; last.posterKey = ''; });
+    img.src = poster;
+  }
+  /** Lay the poster out for this viewport (cached on the viewport and the card's width). */
+  function placePoster() {
+    const W = window.innerWidth || 1, H = window.innerHeight || 1, key = `${W}x${H}:${title.offsetWidth}`;
+    if (last.posterKey === key) return;
+    last.posterKey = key;
+    // the touch buttons along the bottom are kept clear in landscape (in portrait the poster is above the card)
+    const pad = document.querySelector('#touch .pad'), bottom = pad && W >= H ? Math.max(0, H - pad.getBoundingClientRect().top) : 0;
+    // portrait: the card hands its logo to the poster (the poster has the lettering), and is measured without it
+    title.classList.toggle('poster-top', W < H);
+    const p = posterLayout({ W, H, sheet: { w: title.offsetWidth, h: title.offsetHeight }, bottom });
+    if (p.mode !== 'top') title.classList.remove('poster-top');
+    posterMode = p.mode;
+    posterEl.classList.toggle('side', p.mode === 'side'); posterEl.classList.toggle('top', p.mode === 'top');
+    if (p.mode) Object.assign(posterEl.style, { left: `${p.x.toFixed(1)}px`, top: `${p.y.toFixed(1)}px`, width: `${p.w.toFixed(1)}px`, height: `${p.h.toFixed(1)}px` });
+  }
+  /** Every frame: the poster stands with the title card (laid out again only when the viewport changes). */
+  function updatePoster(ph) {
+    if (!posterEl) return;
+    if (ph === 'title' && posterLoaded) placePoster();
+    const on = ph === 'title' && posterLoaded && !!posterMode;
+    if (last.posterOn !== on) { last.posterOn = on; posterEl.classList.toggle('show', on); }
+  }
   let last = {}, shownScore = 0, clock = 0, heroEl = null, heroCard = null, finishRun = 0, flashT = 0, runName = '';
   const queue = createHeroQueue();
   const set = (node, key, v) => { if (last[key] !== v) { last[key] = v; node.textContent = v; } };
@@ -175,6 +229,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
         finish.classList.toggle('show', ph === 'finished');
         if (ph !== 'countdown' && count.textContent !== 'GO') count.innerHTML = '';
         if (ph === 'countdown' || ph === 'title' || ph === 'finished') { queue.clear(); showHero(null); feed.innerHTML = ''; hint.innerHTML = ''; brokenT++; combo.classList.remove('broken'); }
+        if (ph !== 'title') last.posterKey = '';   // lay it out afresh next time the title shows
         if (ph !== 'finished') {
           // the finish card folds away, and what was stamped on it goes with it (a row or the grade left marked
           // "in" would stay visible, edge-on, across the next run)
@@ -182,6 +237,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
           setTimeout(() => { if (run !== finishRun) return; for (const n of finish.querySelectorAll('.in')) n.classList.remove('in'); finish.classList.remove('thud'); }, 320);
         }
       }
+      updatePoster(ph);
     },
     count(n) { count.innerHTML = `<div class="flash ${n === 'GO' ? 'go' : ''}">${n}</div>`; if (n === 'GO') setTimeout(() => { if (count.textContent === 'GO') count.innerHTML = ''; }, 900); },
     /** The one big shout in the middle of the frame: { kind, text, sub }. One at a time; the rest wait or are dropped. */
@@ -239,6 +295,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       }
       if (heroEl) { add(`hero:${heroCard ? heroCard.text : ''}`, heroEl.querySelector('.under')); }
       add('arrow', arrow); add('mute', mute);
+      if (title.classList.contains('show')) { add('title', title); if (posterEl && posterEl.classList.contains('show')) add('poster', posterEl); }
       return out;
     },
     /** What is on screen now (the test hook reads this). */
@@ -303,5 +360,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       at(scoreAt + COUNT + 260, () => fresh.classList.add('in'));
     },
     muted(m) { mute.classList.toggle('show', m); },
+    /** Where the key-art poster stands on the title screen: 'side', 'top', or '' (not shown / no room / no file). */
+    posterShown() { return posterEl && posterEl.classList.contains('show') ? posterMode : ''; },
   };
 }

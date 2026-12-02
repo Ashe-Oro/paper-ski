@@ -77,7 +77,8 @@ node scripts/perf.mjs                   # frame rate, draw calls and triangles o
 
 URL options: `?test=1` (no pop-up intro delay, always run 1 unless `run` is given), `?run=1|2|3` (which run),
 `?light=morning|golden|snowfall` and `?seed=N` (override a run's light or course), `?mobile=1` (touch buttons),
-`?q=low` (no MSAA, smaller shadow map).
+`?q=low` (no MSAA, smaller shadow map), `?art=0` (none of the printed art) or `?art=range,poster` (only those pieces: range, banner,
+kraft, linen, pine, poster; for A/B stills).
 
 ## Layout
 
@@ -90,3 +91,15 @@ URL options: `?test=1` (no pop-up intro delay, always run 1 unless `run` is give
   (run-select row, turbo prompt, starburst), `src/mobile.js` touch buttons, `src/main.js` wiring and the
   `window.__game` test hook.
 - `src/papercraft/lib/` and `src/harness.js`: the papercraft kit (paper material, printed cards, sound).
+- `src/art.js` the printed art: Ashe's papercraft images, loaded with `THREE.TextureLoader` before the world is folded
+  and printed into it. The origami mountain range (cut out of the skybox) is the far ridge of every run, re-dyed per
+  light in `themes.js` (`range`); the FINISH cloth is glued across the finish arch; kraft, linen and watercolour go into
+  the ramp flaps and poles, the snow sheet and the pine tiers as grain only (the colour taken out, so every card keeps
+  its own ink). The poster is an `<img>` on the title card, laid out by `posterLayout()` in `hud.js` (left of the card,
+  or above it in portrait, where the card drops its logo). Every file is optional: one that fails or takes over 8 s is
+  left out and that piece prints the way it did before.
+- `public/art/` the web copies (WebP, ~0.3 MB) that ship; `scripts/optimize-art.py` makes them from the full-size
+  originals in `public/assets/art/` (`python3 -I scripts/optimize-art.py`; Pillow + numpy). `public/assets/` is
+  git-ignored and dropped from `dist/` by a small plugin in `vite.config.js`: the originals are never committed or
+  deployed. The three trail-sign images are not used: they are photographs of weathered wood signs (wood grain, nails,
+  a crust of real snow) and do not cut down to flat printed card in this style.
