@@ -4,22 +4,23 @@
 // settles back when the skier runs straight), it yaws a little into the turn and rolls a few degrees with it.
 
 export const CAM = {
-  behind: 6.6, behindSpeed: 0.07,     // metres uphill of the skier (+ per m/s)
+  behind: 6.6, behindSpeed: 0.05,     // metres uphill of the skier (+ per m/s)
   height: 4.5,                        // metres above the skier's feet
   lagPerV: 0.2, lagMax: 2.4,          // sideways lag: metres per m/s of sideways speed, capped
   hz: 1.05, zeta: 0.62,               // the sway spring (a little overshoot = the wiggle)
   yaw: 0.2, roll: 0.085,              // of the heading: looks into the turn, banks with it (a few degrees)
   airRise: 0.8,                       // share of the skier's height above the slope (ramp + air) the camera rises
   airLook: 0.7,                       // share of it the look target rises: the skier stays in the middle band of the frame
-  airBehind: 0.1, airBehindMax: 0.9,  // pulls back only a touch on big air: the skier stays big in the frame
+  airBehind: 0.35, airBehindMax: 2.2, // pulls IN on big air (never back): the skier stays big in the frame
   lookAhead: 14, crashLookAhead: 3.5,
   crashBehind: 7.4, crashRise: 2.1, crashSide: 2.7,   // a crash: swing out to one side and up, look down on the tumble
   nudge: 2.6, nudgeRoll: 0.5,         // an edge snap kicks the sway spring (a small jolt, gone in half a second)
-  fov: 56, fovSpeed: 0.34, fovTurbo: 7,            // degrees, + per m/s
+  fov: 56, fovSpeed: 0.3, fovTurbo: 12.5,          // degrees, + per m/s, + the turbo kick
+  kickIn: 16, kickOut: 2.2,           // the kick snaps in (1/s) and eases out
 };
 
 export function createChaseCam() {
-  return { lateral: 0, lateralV: 0, behind: CAM.behind, height: CAM.height, rise: 0, look: 0, ahead: CAM.lookAhead, yaw: 0, roll: 0, rollV: 0, fov: CAM.fov, crashK: 0 };
+  return { lateral: 0, lateralV: 0, behind: CAM.behind, height: CAM.height, rise: 0, look: 0, ahead: CAM.lookAhead, yaw: 0, roll: 0, rollV: 0, fov: CAM.fov, fovBase: CAM.fov, kick: 0, crashK: 0 };
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -43,7 +44,7 @@ export function stepChaseCam(c, skier, dt) {
   // on a crash the camera holds its place for a moment (the skier tumbles on ahead), then eases back in
   c.crashK += ((skier.crashed ? 1 : 0) - c.crashK) * (1 - Math.exp(-dt * (skier.crashed ? 5 : 1.6)));
   const lift = (skier.air || 0) + (skier.ground || 0);
-  const behindT = CAM.behind + skier.speed * CAM.behindSpeed + (CAM.crashBehind - CAM.behind) * c.crashK + Math.min(CAM.airBehindMax, (skier.air || 0) * CAM.airBehind);
+  const behindT = CAM.behind + skier.speed * CAM.behindSpeed + (CAM.crashBehind - CAM.behind) * c.crashK - Math.min(CAM.airBehindMax, (skier.air || 0) * CAM.airBehind) * (1 - c.crashK);
   c.behind += (behindT - c.behind) * (1 - Math.exp(-dt * (skier.crashed ? 1.3 : 3.5)));
   c.behind = clamp(c.behind, 4.5, 16);
   const riseT = lift * CAM.airRise + CAM.crashRise * c.crashK;
@@ -52,7 +53,10 @@ export function stepChaseCam(c, skier, dt) {
   c.look += (lookT - c.look) * (1 - Math.exp(-dt * (lookT > c.look ? 9 : 14)));
   c.ahead = CAM.lookAhead + (CAM.crashLookAhead - CAM.lookAhead) * c.crashK - Math.min(3, c.look * 0.65) * (1 - c.crashK);
   c.yaw += ((skier.crashed ? 0 : skier.heading * CAM.yaw) - c.yaw) * (1 - Math.exp(-dt * 4));
-  c.fov += (CAM.fov + skier.speed * CAM.fovSpeed + (skier.turbo ? CAM.fovTurbo : 0) - c.fov) * (1 - Math.exp(-dt * (skier.turbo ? 7 : 2.5)));   // a snappy kick on turbo
+  // the lens opens a little with speed; turbo kicks it wide at once and lets go slowly (a punch, never a blur)
+  c.fovBase += (CAM.fov + skier.speed * CAM.fovSpeed - c.fovBase) * (1 - Math.exp(-dt * 2.5));
+  c.kick += ((skier.turbo ? 1 : 0) - c.kick) * (1 - Math.exp(-dt * (skier.turbo ? CAM.kickIn : CAM.kickOut)));
+  c.fov = c.fovBase + CAM.fovTurbo * c.kick;
   // metres above the skier's skis: in the air the skier climbs toward the top of the frame, the camera only part-way
   c.height = Math.max(1.6, CAM.height + c.rise - lift);
   return c;

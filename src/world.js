@@ -16,15 +16,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as P2 from './papercraft/lib/paperkit-2d.js';
 import { paperMaterial, makeCard, PAPER_LIGHT } from './papercraft/lib/paperkit-3d.js';
-import { baseY, centreX, SLOPE, HALF_W, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
+import { baseY, centreX, SLOPE, HALF_W, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
 
 export const COL = {
   snow: '#f3f1ea', snowShade: '#e3e6f3', shadow: '#96a0e0', sky: '#5d9bd6', ink: '#33304a', cream: '#efe3c8',
   pines: ['#2f6b45', '#4b8a43', '#9cbd3c'], trunk: '#8a6a45', red: '#d6453a', blue: '#2f5fb5', timber: '#b8834f',
-  window: '#f4d27a', kraft: '#b98d54', rock: '#9aa0b4', yellow: '#eeb83a',
+  window: '#f4d27a', kraft: '#b98d54', rock: '#9aa0b4', yellow: '#eeb83a', orange: '#ee7a2b',
 };
 const SLOPE_A = Math.atan(SLOPE);
 const FLAT = -(Math.PI / 2 + SLOPE_A) + 0.04;   // a card lying back on the slope, top pointing downhill
+const FLAT_SIDE = -Math.PI / 2 + 0.05;          // a card along the piste edge lying on its side (it folds away from the piste)
 const CONTACT = { amount: 0.16, height: 0.6, color: '#4a5aa6' };
 
 /** The pop-up curve: 0 lying flat, 1 standing; ~12 % overshoot and a short quiver, still by ~1 s. */
@@ -79,7 +80,8 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
       const x = X0 + i * DX, d = D0 + j * DD, k = j * cols + i;
       const u = Math.max(0, Math.abs(x - centreX(d)) - HALF_W + 2);
-      const pad = course.ramps.some((p) => d > p.d - 24 && d < p.d + p.len + 6 && Math.abs(x - p.x) < p.w / 2 + 7);   // pressed flat where a ramp is glued on
+      const pad = course.ramps.some((p) => d > p.d - 24 && d < p.d + p.len + 6 && Math.abs(x - p.x) < p.w / 2 + 7)   // pressed flat where a ramp is glued on
+        || course.gates.some((g) => Math.abs(d - g.d) < 7 && Math.abs(x - g.x) < g.half + 7);                          // and where a gate's ground chevron lies
       const rough = pad ? 0.015 : 0.15 + Math.min(1, u / 14) * 0.8;
       heights[k] = baseY(d, x) + (q() - 0.5) * 2 * rough; px[k] = u;
       diag[k] = q() < 0.5 ? 1 : 0;
@@ -87,7 +89,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const nTri = (cols - 1) * (rows - 1) * 2;
     const pos = new Float32Array(nTri * 9), uv = new Float32Array(nTri * 6), colr = new Float32Array(nTri * 9);
     // paper tones, lit side to shaded side (values above 1 keep the lit panels a clean white under the warm key)
-    const TONES = [[1.07, 1.06, 1.03], [1.02, 1.015, 1.0], [0.955, 0.962, 1.02], [0.885, 0.9, 1.01], [0.82, 0.845, 0.99]];
+    const TONES = [[1.08, 1.07, 1.04], [1.03, 1.028, 1.015], [0.945, 0.955, 1.03], [0.865, 0.89, 1.03], [0.79, 0.825, 1.02]];
     const KEY = new THREE.Vector3(-0.78, 0.92, 0.5).normalize(), FLATN = new THREE.Vector3(0, 1, -SLOPE).normalize(), base = FLATN.dot(KEY);
     const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), N = new THREE.Vector3();
     let t = 0;
@@ -97,7 +99,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       for (const [i, j, V] of P3) { const k = j * cols + i; V.set(X0 + i * DX, heights[k], -(D0 + j * DD)); off += px[k] / 3; }
       N.subVectors(B, A).cross(C.clone().sub(A)).normalize(); if (N.y < 0) N.negate();
       // how far this panel is turned from the key, stretched so the gentle piste folds still show, plus a little chance
-      const turn = (base - N.dot(KEY)) * (off < 3 ? 26 : 9) + (q() - 0.5) * 0.9 + Math.min(1, off / 16) * 0.5;
+      const turn = (base - N.dot(KEY)) * (off < 3 ? 26 : 9) + (q() - 0.5) * 1.3 + Math.min(1, off / 16) * 0.5;
       const tone = TONES[Math.max(0, Math.min(TONES.length - 1, Math.round(1.2 + turn * 1.5)))];
       for (const [, , V] of P3) {
         pos[t * 3] = V.x; pos[t * 3 + 1] = V.y; pos[t * 3 + 2] = V.z; uv[t * 2] = V.x; uv[t * 2 + 1] = -V.z;
@@ -115,6 +117,50 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     mat.flatShading = true;
     const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'slope';
     scene.add(mesh);
+
+    // the fold creases: every fold of the sheet near the piste gets a thin scored line, lying on both of its panels.
+    // Valley folds are deep lilac (the sheet shades itself there), mountain folds a bright scuffed white.
+    const info = (ia, ja, ib, jb, ic, jc) => {
+      A.set(X0 + ia * DX, heights[ja * cols + ia], -(D0 + ja * DD)); B.set(X0 + ib * DX, heights[jb * cols + ib], -(D0 + jb * DD)); C.set(X0 + ic * DX, heights[jc * cols + ic], -(D0 + jc * DD));
+      const n = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(C, A)).normalize(); if (n.y < 0) n.negate();
+      return { n, c: new THREE.Vector3().add(A).add(B).add(C).multiplyScalar(1 / 3) };
+    };
+    const faces = (i, j) => (diag[j * cols + i]
+      ? { a: info(i, j, i + 1, j, i + 1, j + 1), b: info(i, j, i + 1, j + 1, i, j + 1), bottom: 'a', right: 'a', top: 'b', left: 'b' }
+      : { a: info(i, j, i + 1, j, i, j + 1), b: info(i + 1, j, i + 1, j + 1, i, j + 1), bottom: 'a', left: 'a', top: 'b', right: 'b' });
+    const cp = [], cc = [];
+    const E0 = new THREE.Vector3(), E1 = new THREE.Vector3(), along = new THREE.Vector3(), side = new THREE.Vector3();
+    const VALLEY = [0.64, 0.68, 0.98], RIDGE = [1.1, 1.1, 1.08];
+    const crease = (i0, j0, i1, j1, f1, f2) => {
+      const bend = Math.acos(Math.min(1, f1.n.dot(f2.n)));
+      if (bend < 0.028) return;
+      const valley = side.subVectors(f2.c, f1.c).dot(f1.n) > 0, k = Math.min(1, bend / 0.09), w = (valley ? 0.055 + 0.07 * k : 0.035 + 0.035 * k);
+      E0.set(X0 + i0 * DX, heights[j0 * cols + i0], -(D0 + j0 * DD)); E1.set(X0 + i1 * DX, heights[j1 * cols + i1], -(D0 + j1 * DD)); along.subVectors(E1, E0).normalize();
+      const tone = valley ? VALLEY.map((v) => 1 + (v - 1) * (0.45 + 0.55 * k)) : RIDGE;
+      // one strip across the fold, lifted just clear of both panels
+      side.crossVectors(N.addVectors(f1.n, f2.n).normalize(), along).normalize();
+      const lift = 0.016 + w * Math.sin(bend / 2), up = N.clone().multiplyScalar(lift);
+      const a0 = E0.clone().add(up).addScaledVector(side, -w), a1 = E1.clone().add(up).addScaledVector(side, -w), b0 = E0.clone().add(up).addScaledVector(side, w), b1 = E1.clone().add(up).addScaledVector(side, w);
+      for (const v of [a0, a1, b1, a0, b1, b0]) { cp.push(v.x, v.y, v.z); cc.push(tone[0], tone[1], tone[2]); }
+    };
+    for (let j = 1; j < rows - 2; j++) {
+      const d = D0 + j * DD;
+      if (d < -30 || d > course.length + 90) continue;
+      const c0 = centreX(d);
+      for (let i = 1; i < cols - 2; i++) {
+        if (Math.abs(X0 + (i + 0.5) * DX - c0) > HALF_W + 9) continue;
+        const f = faces(i, j);
+        crease(diag[j * cols + i] ? i : i + 1, j, diag[j * cols + i] ? i + 1 : i, j + 1, f.a, f.b);   // the cell's own diagonal fold
+        const below = faces(i, j - 1), leftCell = faces(i - 1, j);
+        crease(i, j, i + 1, j, below[below.top], f[f.bottom]);
+        crease(i, j, i, j + 1, leftCell[leftCell.right], f[f.left]);
+      }
+    }
+    const cgeo = new THREE.BufferGeometry();
+    cgeo.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3)); cgeo.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3)); cgeo.computeVertexNormals();
+    const cmat = paperMaterial({ vertexColors: true, side: THREE.DoubleSide }); cmat.polygonOffset = true; cmat.polygonOffsetFactor = -2; cmat.polygonOffsetUnits = -2;
+    const creases = new THREE.Mesh(cgeo, cmat); creases.receiveShadow = true; creases.frustumCulled = false; creases.name = 'creases'; creases.userData.noOcclude = true; mesh.userData.noOcclude = true;
+    scene.add(creases);
   }
   /** Height of the folded slope at (x, d): the same facets the mesh draws. */
   function groundY(x, d) {
@@ -129,39 +175,43 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   // ---- pop-ups: instanced pieces and single hinged pieces share one schedule -------------------------------------
   const pops = [];            // { key (d - reach), d, apply(p), hash, size, state }
   const active = [];
-  let pointer = 0, sorted = false;
+  let pointer = 0, sorted = false, byD = null, viewI = 0, hideI = 0, gateI = 0;
+  const hinged = [], gateItems = [];
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _s = new THREE.Vector3(), _p = new THREE.Vector3();
   const dirty = new Set();
   const byRef = new Map();    // course obstacle -> its pop item (a crash knocks the tree flat on its hinge)
-  function addInstance(mesh, index, x, d, yaw, scale, reach, sink = 0, ref = null) {
+  /** rad: half the width the piece shows the camera (pieces with a rad fold flat when the camera would fly through them). */
+  function addInstance(mesh, index, x, d, yaw, scale, reach, sink = 0, ref = null, rad = null, { flat = FLAT, rz = 0, size = 0 } = {}) {
     const y = groundY(x, d) - sink;
     const apply = (p) => {
-      _e.set(FLAT * (1 - p), yaw, 0); _q.setFromEuler(_e); _p.set(x, y, -d); _s.setScalar(scale);
+      _e.set(flat * (1 - p), yaw, rz); _q.setFromEuler(_e); _p.set(x, y, -d); _s.setScalar(scale);
       mesh.setMatrixAt(index, _m.compose(_p, _q, _s)); dirty.add(mesh);
     };
-    const item = { key: d - reach, d, apply, hash: r(), size: 0, x };
+    const item = { key: d - reach, d, apply, hash: r(), size, x, rad };
     if (ref) byRef.set(ref, item);
-    pops.push(item);
-  }
-  /** Hinge a piece on the slope at (x, d), turned by yaw; it lies back flat until the skier comes within reach. */
-  function addHinged(obj, x, d, yaw = 0, reach = 125, size = 0.4, lift = 0) {
-    const g = new THREE.Group(), pivot = new THREE.Group();
-    g.position.set(x, groundY(x, d) + lift, -d); g.rotation.y = yaw; g.add(pivot); pivot.add(obj); scene.add(g);
-    const item = { key: d - reach, d, apply: (p) => { pivot.rotation.x = FLAT * (1 - p); }, hash: r(), size, x, group: g };
     pops.push(item);
     return item;
   }
+  /** Hinge a piece on the slope at (x, d), turned by yaw; it lies back flat until the skier comes within reach. */
+  function addHinged(obj, x, d, yaw = 0, reach = 125, size = 0.4, lift = 0, rad = null, flat = FLAT) {
+    const g = new THREE.Group(), pivot = new THREE.Group();
+    g.position.set(x, groundY(x, d) + lift, -d); g.rotation.y = yaw; g.add(pivot); pivot.add(obj); scene.add(g); g.name = obj.name || 'hinged';
+    g.visible = false;   // not drawn until the skier comes within reach, nor once it is far behind (a long course, few draw calls)
+    const item = { key: d - reach, d, apply: (p) => { pivot.rotation.x = flat * (1 - p); }, hash: r(), size, x, group: g, rad };
+    pops.push(item); hinged.push(item);
+    return item;
+  }
   function resetPops(skierD, time, intro = false) {
-    if (!sorted) { pops.sort((a, b) => a.key - b.key); sorted = true; }
+    if (!sorted) { pops.sort((a, b) => a.key - b.key); hinged.sort((a, b) => a.d - b.d); sorted = true; }
     active.length = 0;
-    for (const it of pops) { it.apply(0); it.t0 = null; it.mode = null; it.up = false; }
-    pointer = 0;
+    for (const it of pops) { it.apply(0); it.t0 = null; it.mode = null; it.up = false; it.down = false; it.stay = false; if (it.group) it.group.visible = false; }
+    pointer = 0; viewI = 0; hideI = 0; gateI = gateItems.findIndex((it) => it.d > skierD - 3); if (gateI < 0) gateI = gateItems.length;
     updatePops(skierD, time, intro ? 'intro' : 'reset');
   }
   function updatePops(skierD, time, mode = null) {
     while (pointer < pops.length && pops[pointer].key <= skierD) {
       const it = pops[pointer++], dist = it.d - skierD, reach = it.d - it.key;
-      it.up = true;
+      it.up = true; if (it.group) it.group.visible = true;
       if (dist < -30) { it.apply(1); continue; }
       const late = dist < reach - 10;
       if (late && (test || (mode !== 'intro' && dist < 40))) { it.apply(1); continue; }
@@ -177,17 +227,40 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       if (it.mode === 'knock') {          // slapped flat (fast, with one small bounce), lies there, then springs back up
         const f = t / 0.16;
         if (f < 1) it.apply(1 - f * f);
-        else if (t < it.hold) it.apply(Math.max(0, 0.07 * Math.exp(-(t - 0.16) * 9) * Math.abs(Math.sin((t - 0.16) * 21))));
+        else if (t < it.hold || it.stay) it.apply(Math.max(0, 0.07 * Math.exp(-(t - 0.16) * 9) * Math.abs(Math.sin((t - 0.16) * 21))));
         else it.apply(popCurve(t - it.hold));
-        done = t > it.hold + 1.3;
+        done = it.stay ? t > it.hold : t > it.hold + 1.3;
+        if (done && it.stay) { it.apply(0); it.down = true; }
+      } else if (it.mode === 'fold') {    // slapped flat for good: a gate the skier has been through, a prop the camera would fly through
+        const f = t / it.dur;
+        if (f < 1) it.apply(1 - f * f);
+        else it.apply(Math.max(0, (it.bounce ?? 0.06) * Math.exp(-(t - it.dur) * 9) * Math.abs(Math.sin((t - it.dur) * 21))));
+        done = t > it.dur + 0.5;
+        if (done) { it.apply(0); it.down = true; }
       } else if (it.mode === 'flutter') { // a passing skier's wake: the card rocks on its hinge and settles
         it.apply(1 - it.amp * Math.exp(-4.2 * t) * Math.sin(15 * t)); done = t > 1.2;
         if (done) it.apply(1);
       } else it.apply(popCurve(t));
       if (done) { it.mode = null; active[k] = active[active.length - 1]; active.pop(); }
     }
+    while (hideI < hinged.length && hinged[hideI].d < skierD - 45) hinged[hideI++].group.visible = false;
     for (const m of dirty) m.instanceMatrix.needsUpdate = true;
     dirty.clear();
+  }
+
+  // Pieces that stand by the hundred are instanced, and each kind is cut into stretches of the course: a stretch far
+  // ahead (its pieces still lie flat), one already passed, or one outside the shadow's reach is not drawn at all.
+  const STRETCH = 320, stretches = [];
+  function byStretch(geometry, material, list, name, each, { shadow = true } = {}) {
+    const groups = new Map();
+    for (const o of list) { const k = Math.floor((o.d + 400) / STRETCH); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(o); }
+    for (const [k, items] of groups) {
+      const im = new THREE.InstancedMesh(geometry, material, items.length), d0 = k * STRETCH - 400, mid = d0 + STRETCH / 2;
+      im.castShadow = shadow; im.receiveShadow = true; im.name = name;
+      im.boundingSphere = new THREE.Sphere(new THREE.Vector3(centreX(mid), baseY(mid, centreX(mid)) + 8, -mid), Math.hypot(STRETCH / 2 + 10, 78));   // set by hand: the pieces move on their hinges
+      items.forEach((o, i) => each(im, i, o));
+      scene.add(im); stretches.push({ im, d0, d1: d0 + STRETCH });
+    }
   }
 
   // ---- pines: two printed planes slotted at 90 degrees, 2 cuts x 3 greens -------------------------------------------
@@ -227,11 +300,8 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   COL.pines.forEach((g, i) => { pineKinds.push(pine(3, 5.2, 3.4, g, 20 + i), pine(4, 6.2, 3.1, g, 30 + i)); });
   const allTrees = [...course.obstacles.filter((o) => o.kind === 'tree'), ...course.decor.filter((o) => o.kind === 'tree')];
   pineKinds.forEach((k, v) => {
-    const list = allTrees.filter((t) => t.v % pineKinds.length === v);
-    const mesh = new THREE.InstancedMesh(k.geometry, k.material, list.length);
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = `pines-${v}`;
-    list.forEach((t, i) => addInstance(mesh, i, t.x, t.d, range(-0.5, 0.5), t.scale, Math.abs(t.x - centreX(t.d)) < HALF_W ? 130 : 215, 0.05, t));
-    scene.add(mesh);
+    byStretch(k.geometry, k.material, allTrees.filter((t) => t.v % pineKinds.length === v), `pines-${v}`,
+      (mesh, i, t) => addInstance(mesh, i, t.x, t.d, range(-0.5, 0.5), t.scale, Math.abs(t.x - centreX(t.d)) < HALF_W ? 130 : 215, 0.05, t, 1.5 * t.scale, { size: 0.3 }));
   });
 
   // ---- rocks: folded grey card boulders --------------------------------------------------------------------------
@@ -239,36 +309,82 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const rocks = [...course.obstacles.filter((o) => o.kind === 'rock'), ...course.decor.filter((o) => o.kind === 'rock')];
     const geo = new THREE.DodecahedronGeometry(1, 0); geo.scale(1.05, 0.8, 0.9); geo.translate(0, 0.42, 0);
     const mat = paperMaterial({ color: COL.rock, map: paper.map, normalMap: paper.normalMap, normalScale: 0.6 }); mat.flatShading = true;
-    const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
-    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'rocks';
-    rocks.forEach((o, i) => addInstance(mesh, i, o.x, o.d, range(0, 6), o.scale, 130, 0.1));
-    scene.add(mesh);
+    byStretch(geo, mat, rocks, 'rocks', (mesh, i, o) => addInstance(mesh, i, o.x, o.d, range(0, 6), o.scale, 130, 0.1, o.r ? o : null));
   }
 
-  // ---- slalom gates: a folded flag between two sticks on each side of the gap ---------------------------------------
-  const gateFlags = [];
+  // ---- slalom gates: ONE design. Two tall striped card poles, a pennant arch between them (cream arrows pointing
+  // down into the gap), a pennant flying off each pole, and a fat chevron of the same card lying on the snow in the
+  // gap. Red and blue alternate. A gate you have been through folds flat on its hinge, away from you. ------------------
   {
-    const x0 = -0.8, x1 = 0.8, pw = 0.13, yb = 1.15, yt = 2.15, ph = 2.3;
-    const pts = [[x0, 0], [x0 + pw, 0], [x0 + pw, yb], [x1 - pw, yb], [x1 - pw, 0], [x1, 0], [x1, ph], [x1 - pw, ph], [x1 - pw, yt], [x0 + pw, yt], [x0 + pw, ph], [x0, ph]];
-    const flag = (base) => card(pts, (P) => {
-      P.fill(P2.shade(base, -0.18));
-      P.layer([[x0 + pw * 0.4, yb], [x1 - pw * 0.4, yb], [x1 - pw * 0.4, yt], [x0 + pw * 0.4, yt]], base, { lip: 0.8, shadow: 1, depth: 1.2 });
-      P.draw((g) => {   // origami creases: four folded triangles
-        const cx = 0, cy = (yb + yt) / 2;
-        g.fillStyle = 'rgba(255,255,255,0.14)'; g.beginPath(); g.moveTo(x0 + pw, yt); g.lineTo(x1 - pw, yt); g.lineTo(cx, cy); g.fill();
-        g.fillStyle = 'rgba(10,10,40,0.16)'; g.beginPath(); g.moveTo(x0 + pw, yb); g.lineTo(x1 - pw, yb); g.lineTo(cx, cy); g.fill();
-        g.fillStyle = 'rgba(10,10,40,0.07)'; g.beginPath(); g.moveTo(x1 - pw, yb); g.lineTo(x1 - pw, yt); g.lineTo(cx, cy); g.fill();
-      });
-    }, { pxPerUnit: 72, seed: base === COL.red ? 41 : 42 });
-    const kinds = { red: flag(COL.red), blue: flag(COL.blue) }, GS = 1.55;
+    const half = GATE_HALF, xi = half + GATE_POLE - 0.22, xo = half + GATE_POLE + 0.22, yb = 4.05, yt = 4.95, cap = 0.3, tooth = 0.7, NT = 8, tw = (xi * 2) / NT;
+    const pts = [[-xo, 0], [-xi, 0], [-xi, yb]];
+    for (let k = 0; k < NT; k++) pts.push([-xi + (k + 0.5) * tw, yb - tooth], [-xi + (k + 1) * tw, yb]);
+    pts.push([xi, 0], [xo, 0], [xo, yt - 1.15], [xo + 1.6, yt - 0.55], [xo, yt + 0.05], [xo, yt + cap], [xi, yt + cap], [xi, yt], [-xi, yt], [-xi, yt + cap], [-xo, yt + cap], [-xo, yt + 0.05], [-xo - 1.6, yt - 0.55], [-xo, yt - 1.15]);
+    const gateCard = (base) => card(pts, (P) => {
+      const deep = P2.shade(base, -0.2), cream = '#f6ecd2';
+      P.fill(cream); P.felt(0.3);
+      // the poles: bold bands of the gate's colour
+      P.layer((g) => { for (const sx of [-1, 1]) for (let y = 0; y < yt + cap; y += 1.3) g.fillRect(sx > 0 ? xi : -xo, y, xo - xi, 0.72); }, base, { lip: 0.5, shadow: 0.6 });
+      // the arch: a band of colour with its pennant teeth, every other tooth cream
+      P.layer((g) => { g.beginPath(); g.moveTo(-xi, yt); g.lineTo(-xi, yb); for (let k = 0; k < NT; k++) { g.lineTo(-xi + (k + 0.5) * tw, yb - tooth); g.lineTo(-xi + (k + 1) * tw, yb); } g.lineTo(xi, yt); g.fill(); }, base, { lip: 0.8, shadow: 1.1, depth: 1.3 });
+      P.layer((g) => { for (let k = 1; k < NT; k += 2) { g.beginPath(); g.moveTo(-xi + k * tw + 0.07, yb); g.lineTo(-xi + (k + 0.5) * tw, yb - tooth + 0.09); g.lineTo(-xi + (k + 1) * tw - 0.07, yb); g.fill(); } }, cream, { lip: 0.4, shadow: 0.5 });
+      P.layer((g) => { g.fillRect(-xi, yt - 0.13, xi * 2, 0.13); }, deep, { lip: 0.2, shadow: 0.3 });
+      // cream arrows on the band: this way, down through the gap
+      P.layer((g) => { for (let k = -2; k <= 2; k++) { const cx = k * 1.75, y1 = yt - 0.22, y0 = yb + 0.1, w = 0.52; g.beginPath(); g.moveTo(cx - w, y1); g.lineTo(cx, y1 - 0.24); g.lineTo(cx + w, y1); g.lineTo(cx + w, y1 - 0.26); g.lineTo(cx, y0); g.lineTo(cx - w, y1 - 0.26); g.fill(); } }, cream, { lip: 0.4, shadow: 0.6 });
+      // the pennants flying off the poles
+      P.layer((g) => { for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * xo, yt - 1.15); g.lineTo(sx * (xo + 1.6), yt - 0.55); g.lineTo(sx * xo, yt + 0.05); g.fill(); } }, base, { lip: 0.8, shadow: 0.9 });
+      P.layer((g) => { for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * (xo + 0.12), yt - 0.86); g.lineTo(sx * (xo + 0.85), yt - 0.55); g.lineTo(sx * (xo + 0.12), yt - 0.24); g.fill(); } }, cream, { lip: 0.3, shadow: 0.4 });
+      P.layer((g) => { for (const sx of [-1, 1]) g.fillRect(sx > 0 ? xi - 0.06 : -xo - 0.06, yt + cap - 0.2, xo - xi + 0.12, 0.2); }, deep, { lip: 0.3, shadow: 0.4 });
+    }, { pxPerUnit: 44, seed: base === COL.red ? 41 : 42, thickness: 0.09, edgeWidth: 0.06 });
+    // the ground chevron: lies on the snow in the gap, pointing down the hill
+    const cw = half - 0.15, matCard = (base) => card([[-cw, 0], [0, 1.5], [cw, 0], [cw, 1.25], [0, 2.75], [-cw, 1.25]], (P) => {
+      P.fill(base); P.felt(0.3);
+      P.draw((g) => { g.fillStyle = 'rgba(255,240,220,0.17)'; g.beginPath(); g.moveTo(-cw, 0); g.lineTo(0, 1.5); g.lineTo(0, 2.75); g.lineTo(-cw, 1.25); g.fill(); });
+      P.layer((g) => { for (const sx of [-1, 1]) for (const u of [0.3, 0.62]) { const x0 = sx * cw * u, x1 = sx * cw * (u + 0.13), y = (x) => 1.5 * (1 - Math.abs(x) / cw); g.beginPath(); g.moveTo(x0, y(x0) + 0.2); g.lineTo(x1, y(x1) + 0.2); g.lineTo(x1, y(x1) + 1.05); g.lineTo(x0, y(x0) + 1.05); g.fill(); } }, '#f6ecd2', { lip: 0.3, shadow: 0.4 });
+    }, { pxPerUnit: 40, contact: null, folds: [], seed: base === COL.red ? 43 : 44, thickness: 0.05 });
+    const kinds = { red: gateCard(COL.red), blue: gateCard(COL.blue) }, mats = { red: matCard(COL.red), blue: matCard(COL.blue) };
     for (const gate of course.gates) {
-      const src = kinds[gate.color];
-      for (const s of [-1, 1]) {
-        const m = new THREE.Mesh(src.geometry, src.material); m.castShadow = m.receiveShadow = true; m.scale.setScalar(GS);
-        const it = addHinged(m, gate.x + s * (gate.half + 0.8 * GS), gate.d, s * -0.12, 125, 0.35);
-        it.gate = gate; it.mesh = m; it.side = s; gateFlags.push(it);
-      }
+      const src = kinds[gate.color], m = new THREE.Mesh(src.geometry, src.material); m.castShadow = m.receiveShadow = true; m.name = 'gate';
+      // it lies down along the snow that is really there (the piste rolls a little), so the skier skis cleanly over it
+      const drop = (groundY(gate.x, gate.d) - groundY(gate.x, gate.d + yt + cap)) / (yt + cap);
+      const it = addHinged(m, gate.x, gate.d, 0, 140, 0.5, 0, null, -(Math.PI / 2 + Math.atan(drop)) + 0.012);
+      it.gate = gate; it.mesh = m; it.bounce = 0.015; gateItems.push(it);
     }
+    for (const color of ['red', 'blue']) {
+      const list = course.gates.filter((g) => g.color === color), im = new THREE.InstancedMesh(mats[color].geometry, mats[color].material, list.length);
+      im.receiveShadow = true; im.castShadow = false; im.frustumCulled = false; im.userData.noOcclude = true; im.name = `gate-chevrons-${color}`;
+      list.forEach((gate, i) => { _e.set(-(Math.PI / 2 + SLOPE_A), 0, 0); _q.setFromEuler(_e); _p.set(gate.x, baseY(gate.d, gate.x) + 0.07, -gate.d + 0.6); _s.setScalar(1); im.setMatrixAt(i, _m.compose(_p, _q, _s)); });
+      scene.add(im);
+    }
+  }
+
+  // ---- the racing line: small cut-paper chevrons on the snow, in the colour of the gate they lead to ------------------
+  {
+    const w = 0.78, t = 0.42, len = 0.7, sh = new THREE.Shape([[-w, 0], [0, len], [w, 0], [w, t], [0, len + t], [-w, t]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const geo = new THREE.ShapeGeometry(sh), mat = paperMaterial({ color: '#ffffff', map: paper.map, vertexColors: true });
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
+    const spots = [];
+    for (let d = 26; d < course.length - 6; d += 3.6) {
+      const gate = course.gates.find((g) => g.d > d - 4);
+      if (gate && Math.abs(gate.d - d) < 4) continue;                                           // the gate's own big chevron lies here
+      if (course.ramps.some((p) => d > p.d - 17 && d < p.d + p.len + 3)) continue;              // the ramp has its own arrows
+      const x = course.lineX(d);
+      if (course.moguls.some((m) => Math.abs(m.d - d) < m.r + 0.7 && Math.abs(m.x - x) < m.r + 0.7)) continue;
+      spots.push({ d, x, color: gate ? gate.color : 'red' });
+    }
+    // every chevron is printed into ONE mesh (they never move): a draw call for the whole racing line
+    const F = new THREE.Vector3(), R = new THREE.Vector3(), Nn = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0), inks = { red: new THREE.Color('#e2574b'), blue: new THREE.Color('#3f74cf') };
+    const src = geo.toNonIndexed(), sp3 = src.attributes.position, suv = src.attributes.uv, nV = sp3.count, pos = new Float32Array(spots.length * nV * 3), col = new Float32Array(spots.length * nV * 3), uv = new Float32Array(spots.length * nV * 2), v = new THREE.Vector3();
+    spots.forEach((sp, i) => {
+      F.set(course.lineX(sp.d + 1) - course.lineX(sp.d - 1), groundY(course.lineX(sp.d + 1), sp.d + 1) - groundY(course.lineX(sp.d - 1), sp.d - 1), -2).normalize();
+      R.crossVectors(F, UPV).normalize(); Nn.crossVectors(R, F);
+      _m.makeBasis(R, F, Nn).setPosition(sp.x, groundY(sp.x, sp.d) + 0.06, -sp.d);
+      const ink = inks[sp.color];
+      for (let k = 0; k < nV; k++) { v.fromBufferAttribute(sp3, k).applyMatrix4(_m); const o = (i * nV + k) * 3; pos[o] = v.x; pos[o + 1] = v.y; pos[o + 2] = v.z; col[o] = ink.r; col[o + 1] = ink.g; col[o + 2] = ink.b; uv[(i * nV + k) * 2] = suv.getX(k) + i * 0.37; uv[(i * nV + k) * 2 + 1] = suv.getY(k); }
+    });
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); lg.setAttribute('color', new THREE.BufferAttribute(col, 3)); lg.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); lg.computeVertexNormals();
+    const mesh = new THREE.Mesh(lg, mat); mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'racing-line'; mesh.userData.noOcclude = true;
+    scene.add(mesh);
   }
 
   // ---- jump ramps: a folded cardstock wedge. A long gentle panel, a fold, a steep kicker with the mountain emblem;
@@ -282,7 +398,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     g.beginPath(); g.moveTo(cx + w * 0.22, y0 + h * 0.74); g.lineTo(cx + w * 0.13, y0 + h * 0.5); g.lineTo(cx + w * 0.22, y0 + h * 0.56); g.lineTo(cx + w * 0.31, y0 + h * 0.5); g.fill();
   };
   for (const p of course.ramps) {
-    const g = new THREE.Group();
+    const g = new THREE.Group(); g.name = 'ramp';
     const y0 = baseY(p.d, p.x), L = p.len * Math.sqrt(1 + SLOPE * SLOPE), hw = p.w / 2;
     const Z1 = L * RAMP_FOLD.t, H1 = p.h * RAMP_FOLD.h, l1 = Math.hypot(Z1, H1), a1 = Math.atan2(H1, Z1), l2 = Math.hypot(L - Z1, p.h - H1), a2 = Math.atan2(p.h - H1, L - Z1);
     g.position.set(p.x, y0 - 0.04, -p.d); g.rotation.x = -SLOPE_A;
@@ -322,17 +438,6 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const lip = card([[-hw, sink], [hw, sink], [hw, p.h], [-hw, p.h]], (P) => { P.fill('#c59a5c'); P.felt(0.4); P.layer((gg) => mountain(gg, 0, 0.5, 4.2, p.h - 1.1), COL.blue, { lip: 0.6, shadow: 0.8 }); P.layer((gg) => mountainSnow(gg, 0, 0.5, 4.2, p.h - 1.1), '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 28, contact: null, seed: 62 });
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
     scene.add(g);
-    // small marker flags where the ramp starts, tall pennants at the lip corners (they show how high the lip is)
-    const markPts = [[-0.08, 0], [0.08, 0], [0.08, 1.75], [1.35, 2.2], [0.08, 2.65], [-0.08, 2.65]];
-    const PHt = p.h + 4.4, pennPts = [[-0.11, 0], [0.11, 0], [0.11, PHt - 1.9], [2.5, PHt - 0.95], [0.11, PHt], [-0.11, PHt]];
-    for (const s of [-1, 1]) {
-      const m = card(markPts, (P) => { P.fill(COL.kraft); P.layer([[0.08, 2.65], [1.35, 2.2], [0.08, 1.75]], COL.red, { lip: 0.8, shadow: 0.8 }); }, { pxPerUnit: 64, seed: 63 });
-      if (s < 0) m.scale.x = -1;
-      addHinged(m, p.x + s * (hw + 1.5), p.d - 1.5, 0, 125, 0.3);
-      const pn = card(pennPts, (P) => { P.fill(COL.kraft); P.layer([[0.11, PHt], [2.5, PHt - 0.95], [0.11, PHt - 1.9]], s < 0 ? COL.red : COL.blue, { lip: 0.8, shadow: 0.9 }); P.layer([[0.3, PHt - 0.55], [1.25, PHt - 0.95], [0.3, PHt - 1.35]], '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 48, seed: 65 });
-      if (s < 0) pn.scale.x = -1;
-      addHinged(pn, p.x + s * (hw + 0.75), p.d + p.len - 0.2, 0, 135, 0.45);
-    }
     // the way in: three red chevrons of card lying on the snow
     const cw = 2.7, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 1.15], [0, 2.4], [-cw, 1.15]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.4); gg.lineTo(-cw, 1.15); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
     for (const [k, back] of [[0, 5.5], [1, 10.5], [2, 15.5]]) {
@@ -342,22 +447,117 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
-  // ---- moguls: low folded hex bumps ------------------------------------------------------------------------------
+  // small marker flags where each ramp starts, tall pennants well outside the lip corners (they show how high it is)
   {
-    const geo = new THREE.CylinderGeometry(0.3, 1, 1, 7, 1); geo.translate(0, 0.5, 0);
-    const mat = paperMaterial({ color: '#ffffff', map: snowTex.map, normalMap: snowTex.normalMap, normalScale: 0.3 }); mat.flatShading = true;
+    const markPts = [[-0.08, 0], [0.08, 0], [0.08, 1.75], [1.35, 2.2], [0.08, 2.65], [-0.08, 2.65]];
+    const mark = card(markPts, (P) => { P.fill(COL.kraft); P.layer([[0.08, 2.65], [1.35, 2.2], [0.08, 1.75]], COL.red, { lip: 0.8, shadow: 0.8 }); }, { pxPerUnit: 64, seed: 63 });
+    const penn = {};
+    for (const o of course.decor) {
+      if (o.kind === 'rampflag') {
+        const m = new THREE.Mesh(mark.geometry, mark.material); m.castShadow = m.receiveShadow = true; m.name = 'rampflag'; if (o.side < 0) m.scale.x = -1;
+        addHinged(m, o.x, o.d, 0, 125, 0.3, 0, 0.9);
+      } else if (o.kind === 'pennant') {
+        const PHt = o.h, key = `${o.side}:${PHt.toFixed(2)}`;
+        penn[key] ||= card([[-0.11, 0], [0.11, 0], [0.11, PHt - 1.9], [2.5, PHt - 0.95], [0.11, PHt], [-0.11, PHt]], (P) => { P.fill(COL.kraft); P.layer([[0.11, PHt], [2.5, PHt - 0.95], [0.11, PHt - 1.9]], o.side < 0 ? COL.red : COL.blue, { lip: 0.8, shadow: 0.9 }); P.layer([[0.3, PHt - 0.55], [1.25, PHt - 0.95], [0.3, PHt - 1.35]], '#fdfaf0', { lip: 0.3, shadow: 0.4 }); }, { pxPerUnit: 48, seed: 65 });
+        const m = new THREE.Mesh(penn[key].geometry, penn[key].material); m.castShadow = m.receiveShadow = true; m.name = 'pennant'; if (o.side < 0) m.scale.x = -1;   // the flag flies outward
+        addHinged(m, o.x, o.d, 0, 135, 0.45, 0, 1.4);
+      }
+    }
+  }
+
+  // ---- moguls: low folded bumps of the same white card: a lit panel, side panels, a lilac panel in its own shade ------
+  {
+    const NS = 7, ring = (rad, y, tw) => Array.from({ length: NS }, (_, i) => { const a = (i / NS) * Math.PI * 2 + tw, k = 1 + 0.14 * Math.sin(i * 2.4 + 1); return new THREE.Vector3(Math.cos(a) * rad * k, y, Math.sin(a) * rad * k); });
+    const lo = ring(1, 0, 0), hi = ring(0.36, 1, 0.25), pos = [], col = [];
+    const KEYL = new THREE.Vector3(-0.78, 0.92, 0.5).normalize(), nn = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    const TONE = [[0.74, 0.78, 1.0], [0.84, 0.87, 1.02], [0.95, 0.96, 1.03], [1.04, 1.035, 1.02], [1.1, 1.09, 1.05]];
+    const face = (a, b, c) => {
+      nn.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a)).normalize();
+      const t = TONE[Math.max(0, Math.min(4, Math.round(2 + nn.dot(KEYL) * 3.2 - 1.2)))];
+      for (const v of [a, b, c]) { pos.push(v.x, v.y, v.z); col.push(t[0], t[1], t[2]); }
+    };
+    const top = new THREE.Vector3(0.05, 1.04, 0.04);
+    for (let i = 0; i < NS; i++) { const j = (i + 1) % NS; face(lo[i], hi[i], hi[j]); face(lo[i], hi[j], lo[j]); face(hi[i], top, hi[j]); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(pos.filter((_, i) => i % 3 !== 1), 2)); geo.computeVertexNormals();
+    const mat = paperMaterial({ color: '#ffffff', map: snowTex.map, vertexColors: true, side: THREE.DoubleSide }); mat.flatShading = true;
     const mesh = new THREE.InstancedMesh(geo, mat, course.moguls.length);
-    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'moguls';
+    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.name = 'moguls'; mesh.userData.noOcclude = true;
     course.moguls.forEach((m, i) => {
-      _e.set(-SLOPE_A, r() * 6, 0); _q.setFromEuler(_e); _p.set(m.x, groundY(m.x, m.d) - 0.12, -m.d); _s.set(m.r * 1.05, m.h * 1.2 + 0.12, m.r * 1.05);
+      _e.set(-SLOPE_A, 0, 0); _q.setFromEuler(_e); _p.set(m.x, groundY(m.x, m.d) - 0.12, -m.d); _s.set(m.r * (1 + (r() - 0.5) * 0.16), m.h * 1.2 + 0.12, m.r * (1 + (r() - 0.5) * 0.16));
       mesh.setMatrixAt(i, _m.compose(_p, _q, _s));
     });
     scene.add(mesh);
   }
 
+  // ---- the piste edge: marker poles, accordion-folded orange safety net, cut-paper snow drifts, sparkle flecks --------
+  {
+    // small pieces by the hundred: the printed face on a flat cut-out (one draw per kind; the card's 5 cm edge would never be seen)
+    const instanced = (c, list, name, each, shadow = true) => {
+      const face = c.material[0]; face.side = THREE.DoubleSide;
+      byStretch(new THREE.ShapeGeometry(new THREE.Shape(c.userData.card.outline.map(([x, y]) => new THREE.Vector2(x, y)))), face, list, name, each, { shadow });
+    };
+    // marker poles: a striped stick with a round disc, orange on the right of the piste, blue on the left
+    const postOutline = [[-0.085, 0], [0.085, 0], [0.085, 1.86], [0.36, 2.0], [0.44, 2.3], [0.3, 2.6], [0, 2.72], [-0.3, 2.6], [-0.44, 2.3], [-0.36, 2.0], [-0.085, 1.86]];
+    const post = (ink) => card(postOutline, (P) => {
+      P.fill('#f3ead6');
+      P.layer((g) => { for (let y = 0.25; y < 1.8; y += 0.6) g.fillRect(-0.085, y, 0.17, 0.3); }, COL.ink, { lip: 0.2, shadow: 0.3 });
+      P.layer((g) => { g.beginPath(); g.arc(0, 2.3, 0.4, 0, 7); g.fill(); }, ink, { lip: 0.7, shadow: 0.8 });
+      P.layer((g) => { g.beginPath(); g.arc(0, 2.3, 0.17, 0, 7); g.fill(); }, '#fbf4e2', { lip: 0.3, shadow: 0.4 });
+    }, { pxPerUnit: 72, seed: 131, thickness: 0.07 });
+    for (const [sd, ink] of [[1, COL.orange], [-1, COL.blue]]) {
+      instanced(post(ink), course.decor.filter((o) => o.kind === 'post' && o.side === sd), `posts-${sd}`, (im, i, o) => addInstance(im, i, o.x, o.d, 0, 1, 150, 0.02, null, 0.45));
+    }
+    // safety net: one orange panel between two stakes, printed with its mesh; the panels zig-zag like a folded strip
+    const NW = (course.decor.find((o) => o.kind === 'net')?.w || 3.4) / 2, NH = 1.25;
+    const net = card([[-NW, 0], [NW, 0], [NW, NH + 0.3], [NW - 0.16, NH + 0.3], [NW - 0.16, NH], [-NW + 0.16, NH], [-NW + 0.16, NH + 0.3], [-NW, NH + 0.3]], (P) => {
+      P.fill(COL.orange); P.felt(0.3);
+      P.draw((g) => {   // the mesh: diamonds punched out of the strip (printed a shade deeper)
+        g.fillStyle = 'rgba(120,40,0,0.3)';
+        for (let row = 0; row < 3; row++) for (let x = -NW + 0.35 + (row % 2) * 0.21; x < NW - 0.3; x += 0.42) { const y = 0.3 + row * 0.3; g.beginPath(); g.moveTo(x, y - 0.12); g.lineTo(x + 0.13, y); g.lineTo(x, y + 0.12); g.lineTo(x - 0.13, y); g.fill(); }
+      });
+      P.layer((g) => { g.fillRect(-NW, NH - 0.16, NW * 2, 0.16); g.fillRect(-NW, 0.02, NW * 2, 0.12); }, '#d95f18', { lip: 0.5, shadow: 0.6 });
+      P.layer((g) => { for (const sx of [-1, 1]) g.fillRect(sx > 0 ? NW - 0.16 : -NW, 0, 0.16, NH + 0.3); }, COL.kraft, { lip: 0.5, shadow: 0.6 });
+    }, { pxPerUnit: 56, seed: 132, thickness: 0.05 });
+    {
+      // side +1 (right of the piste): yaw -90 so it folds outward; its base follows the fall line
+      instanced(net, course.decor.filter((o) => o.kind === 'net'), 'nets', (im, i, o) => addInstance(im, i, o.x, o.d, -o.side * (Math.PI / 2) + o.zig * 0.42, 1, 150, 0.03, null, 0.9, { flat: FLAT_SIDE, rz: o.side * SLOPE_A * 0.92 }));
+    }
+    // snow drifts: low scalloped cards, a second scallop layered in front, lilac in the hollows
+    const driftKinds = [0, 1, 2].map((v) => {
+      const q = rng(140 + v), n = 3 + v % 2, W = 1.7, pts = [[-W, 0]];
+      for (let i = 0; i < n; i++) { const x0 = -W + (2 * W * i) / n, x1 = -W + (2 * W * (i + 1)) / n, h = 0.42 + q() * 0.36 + (i === 1 ? 0.2 : 0); pts.push([x0 + (x1 - x0) * 0.22, h * 0.8], [x0 + (x1 - x0) * 0.55, h], [x0 + (x1 - x0) * 0.86, h * 0.72]); if (i < n - 1) pts.push([x1, h * 0.38]); }
+      pts.push([W, 0]);
+      return card(pts, (P) => {
+        P.fill('#e9ecf8');
+        P.layer(pts.map(([x, y]) => [x * 0.94 + 0.08, Math.max(0, y * 0.74 - 0.03)]), '#fbfaf6', { lip: 0.6, shadow: 1, depth: 1.2 });
+        P.draw((g) => { g.fillStyle = 'rgba(126,140,214,0.2)'; g.fillRect(-W, 0, W * 2, 0.11); g.strokeStyle = 'rgba(126,140,214,0.34)'; g.lineWidth = 0.035; for (let i = 0; i < n; i++) { const x = -W + (2 * W * (i + 0.5)) / n; g.beginPath(); g.moveTo(x - 0.2, 0.1); g.quadraticCurveTo(x, 0.3, x + 0.24, 0.14); g.stroke(); } });
+      }, { pxPerUnit: 64, seed: 141 + v, thickness: 0.06, contact: { amount: 0.1, height: 0.25, color: '#4a5aa6' } });
+    });
+    driftKinds.forEach((c, v) => {
+      c.material[0].color.multiplyScalar(1.7);   // an upright white card catches far less light than the snow: print it brighter so a drift reads as snow, not as rock
+      instanced(c, course.decor.filter((o) => o.kind === 'drift' && o.v === v), `drifts-${v}`, (im, i, o) => addInstance(im, i, o.x, o.d, (o.flip ? Math.PI : 0) + range(-0.25, 0.25), o.scale, 130, 0.03, null, 1.4 * o.scale), false);
+    });
+    // sparkle flecks: tiny cut diamonds of pale lilac, white and a little gold scattered flat on the snow
+    {
+      const q = rng(course.seed * 53 + 9), NF = Math.round((course.length + 120) * 1.9), pos = new Float32Array(NF * 18), col = new Float32Array(NF * 18);
+      const inks = ['#b9c2f0', '#aab4ea', '#ffffff', '#cdd4f6', '#f4d98a'].map((c) => new THREE.Color(c));
+      const quad = [[0, -0.17], [0.085, 0], [0, 0.17], [0, -0.17], [0, 0.17], [-0.085, 0]], v = new THREE.Vector3();
+      for (let i = 0; i < NF; i++) {
+        const d = -40 + q() * (course.length + 120), x = centreX(d) + (q() - 0.5) * 2 * (HALF_W + 9), sc = 0.6 + q() * 1.5, ink = inks[Math.floor(q() * inks.length)];
+        _e.set(-SLOPE_A, q() * Math.PI, 0); _q.setFromEuler(_e); _p.set(x, groundY(x, d) + 0.05, -d);
+        quad.forEach(([qx, qz], k) => { v.set(qx * sc, 0, qz * sc).applyQuaternion(_q).add(_p); pos.set([v.x, v.y, v.z], i * 18 + k * 3); col.set([ink.r, ink.g, ink.b], i * 18 + k * 3); });
+      }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true }); mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2;
+      const flecks = new THREE.Mesh(geo, mat); flecks.frustumCulled = false; flecks.name = 'flecks'; flecks.userData.noOcclude = true;
+      scene.add(flecks);
+    }
+  }
+
   // ---- chalets: a box fold with a snow roof ------------------------------------------------------------------------
   function chalet(v) {
-    const W = 7.4, Hh = 3.3, RH = 2.3, Dp = 5.6, g = new THREE.Group();
+    const W = 7.4, Hh = 3.3, RH = 2.3, Dp = 5.6, g = new THREE.Group(); g.name = 'chalet';
     const wall = P2.mix(COL.timber, v % 2 ? '#a06a42' : '#c99a62', 0.4);
     const frontPts = [[-W / 2, 0], [W / 2, 0], [W / 2, Hh], [0, Hh + RH], [-W / 2, Hh]];
     const planks = (P, x0, x1, y1) => P.draw((gg) => { gg.strokeStyle = 'rgba(70,40,20,0.28)'; gg.lineWidth = 0.05; for (let y = 0.45; y < y1; y += 0.45) { gg.beginPath(); gg.moveTo(x0, y); gg.lineTo(x1, y); gg.stroke(); } });
@@ -405,9 +605,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const cableMat = paperMaterial({ color: '#efe6d0' });
     const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 5); cableGeo.rotateX(Math.PI / 2);
     const lines = [-1, 1].map((s) => towers.map((t) => new THREE.Vector3(t.x + s * (arm - 0.25), t.y, -t.d)));
-    for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) {
-      const a = pts[i], b = pts[i + 1], m = new THREE.Mesh(cableGeo, cableMat);
-      m.position.copy(a).add(b).multiplyScalar(0.5); m.lookAt(b); m.scale.z = a.distanceTo(b); scene.add(m);
+    {
+      const parts = [], o = new THREE.Object3D();
+      for (const pts of lines) for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        o.position.copy(a).add(b).multiplyScalar(0.5); o.lookAt(b); o.scale.set(1, 1, a.distanceTo(b)); o.updateMatrix();
+        parts.push(cableGeo.clone().applyMatrix4(o.matrix));
+      }
+      const cables = new THREE.Mesh(mergeGeometries(parts), cableMat); cables.frustumCulled = false; cables.name = 'lift-cables'; scene.add(cables);
     }
     const cp = [[-0.04, 0], [0.04, 0], [0.04, -1.5], [0.7, -1.5], [0.7, -2.5], [0.55, -2.5], [0.55, -2.9], [-0.55, -2.9], [-0.55, -2.5], [-0.7, -2.5], [-0.7, -1.5], [-0.04, -1.5]];
     const chair = card(cp, (P) => { P.fill(COL.red); P.felt(0.3); P.layer((g) => g.fillRect(-0.58, -2.42, 1.16, 0.8), '#b83a32', { lip: 0.6, shadow: 0.8 }); P.layer((g) => g.fillRect(-0.04, -1.5, 0.08, 1.5), '#77798c', { lip: 0.2, shadow: 0.2 }); }, { pxPerUnit: 48, contact: null, folds: [], seed: 101 });
@@ -433,13 +638,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     const poleGeo = new THREE.BoxGeometry(0.22, 1, 0.22); poleGeo.translate(0, 0.5, 0);
     const poleMat = paperMaterial({ color: COL.kraft, map: paper.map, normalMap: paper.normalMap });
     const stringMat = paperMaterial({ color: '#efe6d0' });
-    for (const b of course.decor.filter((o) => o.kind === 'bunting')) {
+    const buntings = course.decor.filter((o) => o.kind === 'bunting'), sticks = [], strings = [], pos = [], col = [], uv = [];
+    for (const b of buntings) {
       // across the piste (start, finish: high above the run) or down one side of a landing (b.d1, b.x1: lower poles)
-      const across = b.d1 == null, PH = b.h || 10.5, sag = across ? 1.7 : 1.1, drop = across ? 1.4 : 1.3, pos = [], col = [], uv = [];
+      const across = b.d1 == null, PH = b.h || 10.5, sag = across ? 1.7 : 1.1, drop = across ? 1.4 : 1.3;
       const E = across ? [[b.x - b.w, b.d], [b.x + b.w, b.d]] : [[b.x, b.d], [b.x1, b.d1]];
       const ends = E.map(([x, d]) => new THREE.Vector3(x, groundY(x, d) + PH, -d));
       const n = Math.max(4, Math.round(ends[0].distanceTo(ends[1]) / (across ? 1.6 : 1.9)));
-      for (const e of ends) { const m = new THREE.Mesh(poleGeo, poleMat); m.position.set(e.x, e.y - PH - 0.3, e.z); m.scale.y = PH + 0.3; m.castShadow = true; scene.add(m); }
+      for (const e of ends) sticks.push([e.x, e.y - PH - 0.3, e.z, PH + 0.3]);
       const at = (t) => { const p = new THREE.Vector3().lerpVectors(ends[0], ends[1], t); p.y -= Math.sin(Math.PI * t) * sag; return p; };
       for (let i = 0; i < n; i++) {
         const a = at((i + 0.12) / n), c = at((i + 0.88) / n), m = at((i + 0.5) / n), cc = flagCols[(i + (b.side > 0 ? 2 : 0)) % flagCols.length];
@@ -447,13 +653,17 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         uv.push(0, 1, 1, 1, 0.5, 0);
         for (let q = 0; q < 3; q++) col.push(cc.r, cc.g, cc.b);
       }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, mat); m.castShadow = true; scene.add(m);
-      const str = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4), stringMat);
-      scene.add(str);
+      strings.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => at(i / 8))), 16, 0.035, 4));
     }
+    // every string of flags on the course is one mesh, every string one mesh, every stick one instance
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    const flags = new THREE.Mesh(geo, mat); flags.castShadow = true; flags.frustumCulled = false; flags.name = 'bunting'; scene.add(flags);
+    const str = new THREE.Mesh(mergeGeometries(strings), stringMat); str.frustumCulled = false; str.name = 'bunting-strings'; scene.add(str);
+    const im = new THREE.InstancedMesh(poleGeo, poleMat, sticks.length); im.castShadow = true; im.frustumCulled = false; im.name = 'bunting-sticks';
+    sticks.forEach(([x, y, z, h], i) => { _q.identity(); _p.set(x, y, z); _s.set(1, h, 1); im.setMatrixAt(i, _m.compose(_p, _q, _s)); });
+    scene.add(im);
   }
 
   // ---- crowds behind chevron boards --------------------------------------------------------------------------------
@@ -470,7 +680,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       P.layer((g) => { for (let x = -Wc / 2 + 0.6; x < Wc / 2 - 0.8; x += 1.5) { g.beginPath(); g.moveTo(x, 0.25); g.lineTo(x + 0.5, 0.25); g.lineTo(x + 1.0, 0.75); g.lineTo(x + 0.5, 1.25); g.lineTo(x, 1.25); g.lineTo(x + 0.5, 0.75); g.fill(); } }, '#f3ead6', { lip: 0.4, shadow: 0.5 });
     }, { pxPerUnit: 44, seed: 110 });
     for (const c of course.decor.filter((o) => o.kind === 'crowd')) {
-      const m = new THREE.Mesh(crowd.geometry, crowd.material); m.castShadow = m.receiveShadow = true;
+      const m = new THREE.Mesh(crowd.geometry, crowd.material); m.castShadow = m.receiveShadow = true; m.name = 'crowd';
       if (c.side > 0) m.scale.x = -1;
       addHinged(m, c.x + c.side * Wc / 2, c.d, c.side < 0 ? 0.5 : -0.5, 130, 0.6);
     }
@@ -490,8 +700,10 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       P.layer((g) => { g.save(); g.translate(0, h0 + arch + bh * 0.5 - 0.12); g.scale(1, -1); g.font = `900 ${bh * 0.72}px "Arial Black", "Arial Rounded MT Bold", Impact, "DejaVu Sans", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 0, 0); g.restore(); }, main, { lip: 0.7, shadow: 1.2, depth: 1.4 });
     }, { pxPerUnit: Math.min(40, 1900 / (span * 2 + 1)), seed, edgeWidth: 0.08 });
   }
-  const startBanner = addHinged(banner('START', 11, { h0: 4.6, bh: 2.0, main: COL.blue, seed: 121 }), centreX(15), 15, 0, 125, 0.9);
-  const finishBanner = addHinged(banner('FINISH', HALF_W + 1.5, { h0: 5.4, bh: 4.4, main: COL.red, seed: 122, checks: true }), centreX(course.length), course.length + 0.5, 0, 150, 1);
+  const startCard = banner('START', 11, { h0: 6.2, bh: 2.0, main: COL.blue, seed: 121 }); startCard.name = 'start-banner';
+  const startBanner = addHinged(startCard, centreX(15), 15, 0, 125, 0.9);
+  const finishCard = banner('FINISH', HALF_W + 1.5, { h0: 6.4, bh: 4.2, main: COL.red, seed: 122, checks: true }); finishCard.name = 'finish-banner';
+  const finishBanner = addHinged(finishCard, centreX(course.length), course.length + 0.5, 0, 150, 1);
   {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 64; const g = c.getContext('2d');
     g.fillStyle = '#f3ead6'; g.fillRect(0, 0, 1024, 64);
@@ -563,14 +775,54 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
   }
 
   const kick = (it, time, mode, o = {}) => {
-    if (!it || !it.up || it.mode === 'knock') return false;
-    Object.assign(it, { mode, t0: time, spoke: true, hold: 1.5, amp: 0.3 }, o);
+    if (!it || !it.up || it.down || it.mode === 'fold') return false;
+    if (it.mode === 'knock') { if (mode === 'fold') it.stay = true; return mode === 'fold'; }   // already flat: a fold just keeps it there
+    Object.assign(it, { mode, t0: time, spoke: true, hold: 1.5, amp: 0.3, dur: 0.12 }, o);
     if (!active.includes(it)) active.push(it);
     return true;
   };
-  /** A clean pass rocks both hinges. A brush (side ±1) knocks that flag flat before springing back. */
-  function smashGate(gate, side, time) {
-    for (const it of gateFlags) if (it.gate === gate) kick(it, time, it.side === side ? 'knock' : 'flutter', { hold: 0.55, amp: 0.34 });
+  /** How long before the skier reaches a gate's line its fold begins (seconds): a blink, longer when the skier is
+   *  lined up on one of its poles. The arch then always comes down AHEAD of the skier, never behind their back. */
+  const foldLead = (gate, skierX) => {
+    const pole = gate.half + GATE_POLE;
+    return Math.min(Math.abs(skierX - (gate.x - pole)), Math.abs(skierX - (gate.x + pole))) < 1.9 ? 0.16 : 0.06;
+  };
+  /** The skier has crossed a gate's line (through it or past it): the whole gate folds flat, away down the hill.
+   *  (Normally it is already folding: see foldGatesAhead. At a few frames a second this is what starts it, back-dated
+   *  to the same moment, so the fold looks the same at any frame rate.) */
+  function passGate(gate, time, skierX = gate.x) {
+    for (const it of gateItems) if (it.gate === gate) kick(it, time - foldLead(gate, skierX), 'fold', { dur: 0.12 });
+  }
+  /** Gates start to fold a blink before the skier reaches the line, so each is flat by the time the skier is a couple
+   *  of metres past it, whatever the frame rate (the camera, 7 m behind, never meets a standing gate). A skier lined
+   *  up on a pole (a gate smash, or a miss round the outside) gets a longer blink: that pole is down as they arrive,
+   *  so it never stands between the lens and the skier. */
+  function foldGatesAhead(skierD, skierX, speed, time) {
+    while (gateI < gateItems.length) {
+      const it = gateItems[gateI], lead = foldLead(it.gate, skierX), ahead = it.d - skierD;
+      if (ahead > lead * Math.max(1, speed)) break;
+      gateI++;
+      kick(it, time - Math.min(0.4, lead - ahead / Math.max(1, speed)), 'fold', { dur: 0.12 });
+    }
+  }
+  /**
+   * Keep the view clear: any standing piece inside a cylinder (radius R) from the camera to the skier folds flat on
+   * its hinge for good. Positions are (x, d). The fold is timed from the moment the skier passed the piece, so it is
+   * just as flat at 5 frames a second as at 60. Returns how many pieces it folded this call.
+   */
+  function clearView(camX, camD, sx, sd, time, speed = 10, R = 2.3) {
+    if (!byD) byD = pops.filter((it) => it.rad != null).sort((a, b) => a.d - b.d);
+    if (viewI > 0 && byD[viewI - 1].d > camD - 2) viewI = 0;   // back up the hill (a restart, a teleport)
+    while (viewI < byD.length && byD[viewI].d < camD - 2) viewI++;
+    let n = 0;
+    for (let k = viewI; k < byD.length; k++) {
+      const it = byD[k];
+      if (it.d > sd - 0.3) break;
+      if (it.down || it.mode === 'fold' || !it.up) continue;
+      const t = Math.min(1, Math.max(0, (it.d - camD) / Math.max(0.1, sd - camD))), lx = camX + (sx - camX) * t;
+      if (Math.abs(it.x - lx) < R + it.rad && kick(it, time - Math.min(0.3, (sd - 0.3 - it.d) / Math.max(1, speed)), 'fold', { dur: 0.1 })) { n++; if (onFlap && it.size > 0) onFlap(it); }
+    }
+    return n;
   }
   /** Lower obstacles in the camera's sweep and let them spring back after the tumble. */
   function clearCrashView(x, d, swing, time, hit) {
@@ -590,12 +842,14 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     }
   }
 
-  function update(time, dt, skierD, camera) {
+  function update(time, dt, skierD, camera, speed = 10, skierX = 0) {
+    foldGatesAhead(skierD, skierX, speed, time);
+    for (const st of stretches) st.im.visible = st.d0 < skierD + 660 && st.d1 > skierD - 70;
     updatePops(skierD, time);
     chairs.update(time);
     backdrop.position.copy(camera.position);
     for (const c of clouds) { c.m.position.x += c.v * dt; if (c.m.position.x > 1500) c.m.position.x = -1500; }
   }
 
-  return { paper, groundY, update, resetPops, smashGate, clearCrashView, gateFlags, pops, startBanner, finishBanner, backdrop, popCount: () => pops.length };
+  return { paper, groundY, update, resetPops, passGate, clearView, clearCrashView, gateItems, pops, startBanner, finishBanner, backdrop, popCount: () => pops.length };
 }

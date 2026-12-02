@@ -66,4 +66,14 @@ describe('chase camera', () => {
     expect(c.crashK).toBeLessThan(0.05); expect(Math.abs(c.lateral)).toBeLessThan(0.1);
     expect(c.behind).toBeCloseTo(CAM.behind + 12 * CAM.behindSpeed, 1);
   });
+  it('turbo kicks the lens wide at once (more than 10 degrees) and lets go slowly', () => {
+    const c = createChaseCam(), sk = { speed: 26, heading: 0, air: 0 };
+    run(c, sk, 3); const base = c.fov;
+    expect(base).toBeGreaterThan(CAM.fov + 5); expect(base).toBeLessThan(CAM.fov + 10);   // speed alone opens it a little
+    run(c, { ...sk, turbo: true }, 0.2);
+    expect(c.fov).toBeGreaterThan(base + 10);          // snapped in within a fifth of a second
+    run(c, { ...sk, turbo: true }, 1); expect(c.fov).toBeLessThan(84);
+    run(c, sk, 0.25); expect(c.fov).toBeGreaterThan(base + 5);   // eases out: still wide a quarter second later
+    run(c, sk, 3); expect(c.fov).toBeLessThan(base + 0.5);
+  });
 });

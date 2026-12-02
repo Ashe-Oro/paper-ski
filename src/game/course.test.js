@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE } from './course.js';
+import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE, POLE_CLEAR } from './course.js';
 
 describe('course generation', () => {
   const c = generateCourse(1);
@@ -28,12 +28,29 @@ describe('course generation', () => {
       const onPiste = Math.abs(o.x - centreX(o.d)) < HALF_W;
       if (!onPiste) continue;
       expect(Math.abs(o.x - c.lineX(o.d))).toBeGreaterThan(o.r + 2);
-      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 70).toBe(true);
+      for (const p of c.ramps) expect(o.d < p.d - 20 || o.d > p.d + p.len + 90).toBe(true);
       for (const g of c.gates) expect(Math.abs(o.d - g.d)).toBeGreaterThan(6);
     }
   });
   it('a skier on the racing line through every gate hits nothing', () => {
     for (let d = 0; d < c.length; d += 0.5) expect(hitObstacle(c, d, d + 0.5, c.lineX(d), 0)).toBeNull();
+  });
+  it('the racing line runs through every gate, straight over every ramp, and is carvable', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const k = generateCourse(seed);
+      for (const g of k.gates) expect(Math.abs(k.lineX(g.d) - g.x)).toBeLessThan(1e-6);
+      for (const p of k.ramps) for (const d of [p.d, p.d + p.len / 2, p.d + p.len, p.d + p.len + 30]) expect(Math.abs(k.lineX(d) - p.x)).toBeLessThan(1e-6);
+      for (let d = 0; d < k.length; d += 1) expect(Math.abs(k.lineX(d + 1) - k.lineX(d))).toBeLessThan(0.55);   // well inside a full carve (tan 0.62 = 0.71)
+    }
+  });
+  it('every standing pole (gates, pennants, lift, bunting, markers, nets) keeps 4 m off the racing line', () => {
+    expect(POLE_CLEAR).toBeGreaterThanOrEqual(4);
+    for (const seed of [1, 2, 3, 4]) {
+      const k = generateCourse(seed);
+      expect(k.poles.length).toBeGreaterThan(k.gates.length * 2 + 40);
+      for (const kind of ['gate', 'pennant', 'rampflag', 'tower', 'bunting', 'post', 'net']) expect(k.poles.some((p) => p.kind === kind)).toBe(true);
+      for (const p of k.poles) expect(Math.abs(p.x - k.lineX(p.d))).toBeGreaterThanOrEqual(POLE_CLEAR);
+    }
   });
   it('the first stretch is free for the start', () => {
     expect(c.obstacles.filter((o) => o.d < 60 && Math.abs(o.x - centreX(o.d)) < HALF_W)).toEqual([]);

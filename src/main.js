@@ -11,6 +11,8 @@ import { buildSkier } from './skier.js';
 import { createHUD } from './hud.js';
 import { createMobile, isMobile } from './mobile.js';
 import { createArcadeSfx, EVENT_SOUNDS } from './arcade-sfx.js';
+import { calloutFor } from './callouts.js';
+import { kmh } from './game/physics.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.get('test') === '1';
@@ -46,7 +48,7 @@ const cam = createChaseCam();
 const mobileOn = isMobile(params);
 if (mobileOn) document.body.classList.add('touch');
 let sheetUrl = ''; try { sheetUrl = world.paper.sheet.toDataURL('image/png'); } catch { /* plain cards */ }
-const hud = createHUD({ sheetUrl, mobile: mobileOn });
+const hud = createHUD({ sheetUrl, mobile: mobileOn, onStamp: (grade) => { arcade.thump(grade === 'S' ? 1.4 : 1.1); if (grade === 'S' || grade === 'A') arcade.sting(grade === 'S' ? 4 : 3); flap({ size: 0.6, up: false }); shake = Math.max(shake, 0.1); } });
 
 // ---- input ---------------------------------------------------------------------------------------------------------
 const keys = new Set(), held = new Set();
@@ -54,7 +56,7 @@ let jumpQueued = false;
 const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter']);
 let simTime = 0;
 function startRun() {
-  game.start(); skier.reset(); world.resetPops(0, simTime, false); Object.assign(cam, createChaseCam());
+  game.start(); skier.reset(); world.resetPops(0, simTime, false); Object.assign(cam, createChaseCam()); slowT = 0;
   onEvent({ type: 'count', n: 3 });
 }
 function primary() {   // Enter / Space / tap
@@ -88,28 +90,47 @@ const fx = rng(99);
 const CONFETTI = [COL.red, COL.blue, COL.yellow, '#f3ead6', '#4b8a43', '#e9853a'];
 const effectVelocity = new THREE.Vector3(), effectOrigin = new THREE.Vector3();
 let shake = 0;
-// crisp cut-paper rush lines: thin white strips streaming past the lens at speed and in turbo (never a blur)
+// crisp cut-paper rush lines: tapered slivers of card streaming past the edges of the lens at speed (never a blur).
+// Above 80 km/h there are twice as many and they are twice as long; in turbo they are longer still, orange and yellow.
+// One instanced mesh riding on the camera; the strips keep to the edge of the frame (the course ahead stays clear).
 scene.add(camera);
+const RUSH = { n: 64, from: 15.5, full: 24, fast: 18.5 };   // m/s: first strips, all of them, and the 80 km/h mark
 const rush = [];
-{
-  const a = new THREE.PlaneGeometry(0.03, 2.4); a.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide });
-  for (let i = 0; i < 22; i++) {
-    const m = new THREE.Mesh(a, mat), ang = (i / 22) * Math.PI * 2 + fx() * 0.3, rad = 1.9 + fx() * 1.7;
-    m.position.set(Math.cos(ang) * rad * 1.5, Math.sin(ang) * rad, -3 - fx() * 14); m.rotation.z = ang + Math.PI / 2; m.visible = false; m.frustumCulled = false;
-    camera.add(m); rush.push({ m, k: i / 22 });
+const rushMesh = (() => {
+  const a = new THREE.BufferGeometry();
+  a.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.12, 0, -1, -0.5, 0, 0, 0.12, 0, -1, -0.12, 0, -1], 3));   // wide at the lens end, a cut point far away
+  const im = new THREE.InstancedMesh(a, new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }), RUSH.n);
+  im.frustumCulled = false; im.count = 0; im.userData.noOcclude = true;
+  const inks = { white: new THREE.Color('#ffffff'), lilac: new THREE.Color('#dfe3fb'), orange: new THREE.Color('#ff8a1f'), yellow: new THREE.Color('#ffd23f') };
+  for (let i = 0; i < RUSH.n; i++) {
+    const ang = (i / RUSH.n) * Math.PI * 2 * 7 + fx() * 0.4, rad = 3.3 + fx() * 3.1;
+    rush.push({ x: Math.cos(ang) * rad * 1.65, y: Math.sin(ang) * rad * 0.95 + 0.3, z: -2 - fx() * 14, far: rad * 2.7, q: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), ang + Math.PI / 2),
+      k: i / RUSH.n, w: 0.05 + fx() * 0.05, plain: i % 4 === 0 ? inks.lilac : inks.white, hot: i % 3 === 0 ? inks.yellow : inks.orange, len: 0.8 + fx() * 0.5 });
+    im.setColorAt(i, inks.white);
   }
-}
+  camera.add(im);
+  return im;
+})();
+let rushShown = 0, rushHot = false;
+const rushM = new THREE.Matrix4(), rushP = new THREE.Vector3(), rushS = new THREE.Vector3();
 function updateRush(dt, s) {
-  const turbo = s.turboT > 0, k = game.phase === 'run' ? Math.max(turbo ? 1 : 0, Math.min(1, (s.speed - 19.5) / 7)) : 0;
+  const turbo = s.turboT > 0, run = game.phase === 'run' || game.phase === 'crashed';
+  const fast = Math.min(1, Math.max(0, (s.speed - RUSH.fast) / 4));                      // 0 below 80 km/h .. 1 well above
+  const k = run ? (turbo ? 1 : Math.min(1, Math.max(0, (s.speed - RUSH.from) / (RUSH.full - RUSH.from))) * (0.5 + 0.5 * fast)) : 0;
+  const len = (1.8 + 1.8 * fast) * (turbo ? 1.6 : 1);
+  let n = 0;
   for (const r of rush) {
-    r.m.visible = r.k < k;
-    if (!r.m.visible) continue;
-    r.m.position.z += (26 + s.speed * 1.6) * dt; r.m.scale.z = turbo ? 1.6 : 1;
-    if (r.m.position.z > -1.5) r.m.position.z -= 16;
+    r.z += (30 + s.speed * 2.2) * dt;
+    if (r.z > -1.2) r.z = -1.2 - r.far + ((r.z + 1.2) % r.far);   // wraps cleanly however long the frame was
+    if (r.k >= k) continue;
+    const L = Math.min(len * r.len, r.far * 0.45);   // never reaching in toward the middle of the frame
+    rushM.compose(rushP.set(r.x, r.y, r.z), r.q, rushS.set(r.w * (turbo ? 1.7 : 1), 1, L));
+    rushMesh.setMatrixAt(n, rushM); rushMesh.setColorAt(n, turbo ? r.hot : r.plain); n++;
   }
+  rushMesh.count = rushShown = n; rushHot = turbo && n > 0;
+  if (n) { rushMesh.instanceMatrix.needsUpdate = true; rushMesh.instanceColor.needsUpdate = true; }
 }
-let crashSide = 1, airHints = 0;
+let crashSide = 1, airHints = 0, slowT = 0;
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 /** Scale a sound to its event (how hard the landing was, which turn of the spin). */
 const soundScale = (name, args, e) => (name === 'thump' ? [Math.min(1.4, 0.5 + e.airTime * 0.45)] : name === 'swish' ? [e.n] : name === 'scrape' ? [Math.min(1.2, game.skier.speed / 18)] : null);
@@ -118,28 +139,30 @@ function onEvent(e) {
   if (!(e.type === 'land' && e.airTime <= 0.5) && !(e.type === 'jump' && e.late)) arcade.event(e, soundScale);
   // Events arrive during physics, before the rendered skier has moved to this position.
   effectOrigin.set(s.x, world.groundY(s.x, s.d) + s.ground + s.air, -s.d);
+  // the shout: one hero card in the middle (they queue), points and the combo in the strip under the score
+  const call = calloutFor(e);
+  if (call.hero) hud.hero(call.hero);
+  for (const c of call.chips) hud.chip(c);
   if (e.type === 'count') { hud.count(e.n); flap({ size: 0.5, up: true }); }
   else if (e.type === 'go') { hud.count('GO'); flap({ size: 0.7, up: true }); }
   else if (e.type === 'gate') {
+    world.passGate(e.gate, simTime, s.x);   // through it or past it: the gate folds flat, away down the hill
+    hud.gate(e.passed);
     if (e.passed) {
       const ink = e.gate.color === 'blue' ? COL.blue : COL.red;
-      if (e.smash) {
-        hud.toast(`GATE SMASH! +${fmt(e.points)}`, 'call'); world.smashGate(e.gate, e.side, simTime); shake = Math.max(shake, 0.12);
-        skier.emit(effectOrigin, { count: 12, colors: [ink, '#f3ead6'], speed: [1, 4], up: [2, 5], rnd: fx });
-      } else {
-        hud.toast(`GATE +${fmt(e.points)}`, e.gate.color === 'blue' ? 'gate blue' : 'gate'); world.smashGate(e.gate, 0, simTime);
-        skier.emit(effectOrigin, { count: 5, colors: [ink, '#f3ead6'], speed: [1, 3], up: [2, 4], rnd: fx });
-      }
-      flap({ size: 0.25, up: true });
-    } else { hud.toast(`MISSED +${e.penalty}s`, 'bad'); flap({ size: 0.4, up: false }); }
-  } else if (e.type === 'nearmiss') hud.toast(`NEAR MISS! +${fmt(e.points)}`, 'call gold');
-  else if (e.type === 'combo') hud.toast(`COMBO x${e.mult}`, 'call blue');
-  else if (e.type === 'turbo') { hud.toast('TURBO!', 'call'); shake = Math.max(shake, 0.16); }
-  else if (e.type === 'jump') {
+      effectVelocity.set(0, 0, -s.speed * 0.6);
+      if (e.smash) { shake = Math.max(shake, 0.14); skier.emit(effectOrigin, { count: 22, colors: [ink, ink, '#f6ecd2', COL.yellow], speed: [1.5, 5], up: [2, 6], vel: effectVelocity, size: [1.2, 2.4], rnd: fx }); }
+      else skier.emit(effectOrigin, { count: 10, colors: [ink, '#f6ecd2'], speed: [1, 3.5], up: [2, 4.5], vel: effectVelocity, size: [1, 1.8], rnd: fx });
+      flap({ size: 0.3, up: false });
+    } else { flap({ size: 0.4, up: false }); shake = Math.max(shake, 0.06); }
+  } else if (e.type === 'turbo') {
+    hud.flash(); shake = Math.max(shake, 0.2);   // a white paper flash card for two frames, a kick, a burst of hot paper
+    effectVelocity.set(0, 0, -s.speed * 0.2);
+    skier.emit(effectOrigin, { count: 26, colors: ['#ff8a1f', '#ffd23f', '#ffffff'], speed: [2, 6], up: [1, 4], vel: effectVelocity, size: [1.2, 2.2], rnd: fx });
+  } else if (e.type === 'jump') {
     flap({ size: 0.3, up: true });
-    if (e.ramp && !e.late && airHints < 1) { airHints++; hud.toast('HOLD ◀ ▶ TO SPIN', 'hint'); }
+    if (e.ramp && !e.late && airHints < 1) { airHints++; hud.hint('HOLD ◀ ▶ TO SPIN'); }
   } else if (e.type === 'spin') {
-    hud.toast(`${e.n * 360}!`, 'call gold');
     skier.emit(effectOrigin, { count: 8, colors: CONFETTI, speed: [2, 5], up: [0, 3], rnd: fx });
   } else if (e.type === 'edge') { nudgeChaseCam(cam, e.dir); skier.edgeKick(); }
   else if (e.type === 'land') {
@@ -147,22 +170,23 @@ function onEvent(e) {
     effectVelocity.set(0, 0, -s.speed * 0.5);
     const clean = e.points > 0;
     skier.emit(effectOrigin, { count: clean ? 30 + 14 * Math.min(3, e.spins) : 8, colors: clean ? CONFETTI : ['#ffffff', '#e6e9f6'], speed: [1, 4 + e.spins], up: [2, 5.5 + e.spins], vel: effectVelocity, size: clean ? [1, 2.1] : [0.8, 1.6], rnd: fx });
-    if (e.big) hud.toast(e.spins ? `BIG AIR! ${e.spins * 360}` : 'BIG AIR!', 'call');
-    if (clean) hud.toast(`+${fmt(e.points)} AIR${e.mult > 1 ? ` ×${e.mult}` : ''}`, 'air');
-    if (e.airTime > 0.5) {   // slam-down: a thump, a small shake, a shockwave ring of paper shards and a snow burst
-      const power = Math.min(1.6, 0.4 + e.airTime * 0.55);
-      shake = Math.max(shake, Math.min(0.34, 0.08 + e.airTime * 0.12));
+    if (e.airTime > 0.5) {   // slam-down: a thump, a small shake, shockwave rings of paper shards sized by the air time, a snow burst
+      const power = Math.min(2.5, 0.35 + e.airTime * 0.85);
+      shake = Math.max(shake, Math.min(0.36, 0.08 + e.airTime * 0.13));
       skier.shock(effectOrigin, power);
-      skier.emit(effectOrigin, { count: 24, colors: ['#ffffff', '#eef0fa', '#cfd5f4'], speed: [5, 8], up: [0.6, 1.8], vel: effectVelocity, size: [1.2, 2.4], rnd: fx });
+      if (e.airTime > 1.1) skier.shock(effectOrigin, power * 0.62, 0.09);   // big air: a second ring chases the first
+      skier.emit(effectOrigin, { count: Math.round(16 + 12 * power), colors: ['#ffffff', '#eef0fa', '#cfd5f4'], speed: [5, 7 + power * 1.5], up: [0.6, 1.8 + power * 0.5], vel: effectVelocity, size: [1.2, 2.4], rnd: fx });
     }
   } else if (e.type === 'crash') {
-    hud.toast(e.wipeout ? 'WIPEOUT!' : 'CRASH!', 'call bad'); if (e.bailed > 0) hud.toast(`BAILED −${fmt(e.bailed)}`, 'bad'); flap({ size: 0.8, up: false }); shake = Math.max(shake, 0.35);
+    flap({ size: 0.8, up: false }); shake = Math.max(shake, 0.4); slowT = 0.3;   // a beat of slow motion on the hit
     // The camera swings toward the middle of the piste while the foreground obstacles drop on their hinges.
     crashSide = s.x > centreX(s.d) ? -1 : 1;
     world.clearCrashView(s.x, s.d, crashSide * CAM.crashSide, simTime, e.obstacle);
     effectVelocity.set(0, 0, -s.speed * 0.4);
-    skier.shock(effectOrigin, 1);
+    skier.shock(effectOrigin, 1.3);
     skier.emit(effectOrigin, { count: 40, colors: ['#ffffff', '#f3f1ea', '#dfe4f6', COL.red, '#2f6b45'], speed: [1, 5], up: [2, 6], vel: effectVelocity, size: [1, 2.2], rnd: fx });
+    effectVelocity.set(0, 0, -s.speed * 0.9);
+    skier.emit(effectOrigin, { count: 7, colors: [COL.red, COL.red, '#b98d54', COL.yellow], speed: [2, 6], up: [5, 9], vel: effectVelocity, size: [3.2, 5], rnd: fx });   // big shards: skis and poles go flying
   } else if (e.type === 'finish') {
     saveBest(game.best); hud.finish(e.result, game.best); flap({ size: 0.9, up: true });
     effectVelocity.set(0, 0, -s.speed * 0.5);
@@ -198,10 +222,46 @@ function placeCamera(dt) {
   return footY;
 }
 
+/** Which way to the next gate when it is off the side of the frame: -1 left, 1 right, 0 in view (or none left). */
+const gateV = new THREE.Vector3();
+let nextGateColor = 'red';
+function gateArrow() {
+  const q = course.gates[game.gateIndex];
+  if (!q || q.d - game.skier.d > 90) return 0;
+  nextGateColor = q.color;
+  gateV.set(q.x, baseY(q.d, q.x) + 2.5, -q.d).applyMatrix4(camera.matrixWorldInverse);
+  if (gateV.z > -0.5) return gateV.x >= 0 ? 1 : -1;                    // beside or behind the lens
+  const nx = (gateV.x / -gateV.z) / (Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
+  return Math.abs(nx) > 0.9 ? Math.sign(nx) : 0;
+}
+
+/** How many standing pieces block the line of sight from the lens to the skier (head, hips, skis). The run keeps this at 0. */
+const occRay = new THREE.Raycaster(), occTo = new THREE.Vector3(), occDir = new THREE.Vector3();
+let occList = null;
+function occluders(detail = false) {
+  if (!occList) {
+    occList = [];
+    const walk = (o) => { if (o.userData.noOcclude || o === camera || o === world.backdrop) return; if (o.isMesh) occList.push(o); for (const c of o.children) walk(c); };
+    walk(scene);
+  }
+  camera.updateMatrixWorld(); scene.updateMatrixWorld();
+  const hits = new Map();
+  for (const h of [0.35, 1.15, 2.0]) {
+    occTo.copy(skier.worldPos); occTo.y += h;
+    const len = occDir.subVectors(occTo, camera.position).length();
+    occRay.set(camera.position, occDir.divideScalar(len)); occRay.near = 0.05; occRay.far = len - 0.45;
+    for (const hit of occRay.intersectObjects(occList, false)) {
+      let o = hit.object, name = ''; while (o && !name) { name = o.name; o = o.parent; }
+      hits.set(`${hit.object.uuid}:${hit.instanceId ?? ''}`, `${name || hit.object.type}@${Math.round(-hit.point.z)}`);
+    }
+  }
+  return detail ? [...hits.values()] : hits.size;
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const real = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now;
-  acc += real;
+  acc += real * (slowT > 0 ? 0.3 : 1); slowT = Math.max(0, slowT - real);
   const input = readInput();
   let n = 0;
   while (acc >= STEP && n < 40) {
@@ -214,8 +274,10 @@ function frame(now) {
   const s = game.skier;
   const footY = placeCamera(dt);
   skier.update(dt, simTime, s, footY - s.air, game.phase, world.groundY, fx);
-  world.update(simTime, dt, s.d, camera);
+  if (game.phase === 'run' || game.phase === 'crashed' || game.phase === 'finished') world.clearView(camera.position.x, -camera.position.z, s.x, s.d, simTime, s.speed);
+  world.update(simTime, dt, s.d, camera, game.phase === 'title' || game.phase === 'countdown' ? 0 : s.speed, s.x);
   updateRush(dt, s);
+  hud.gateArrow(game.phase === 'run' ? gateArrow() : 0, nextGateColor);
   arcade.update({ edge: Math.max(skier.pose.carve, skier.pose.brake * 0.6), speed: s.speed, turbo: s.turboT > 0, airborne: s.airborne, active: game.phase === 'run' });
   shadowC.set(s.x, baseY(s.d + 20, s.x), -(s.d + 20));
   if (shadowC.distanceTo(shadowAt) > 1.5) { shadowAt.copy(shadowC); fitShadow(lights, shadowC); }
@@ -229,20 +291,20 @@ function frame(now) {
 const r3 = (v) => +v.toFixed(3);
 const hook = window.__game = {
   ready: false,
-  version: '1.1.0',
+  version: '1.2.0',
   state() {
     const s = game.skier;
     return { phase: game.phase, x: r3(s.x), z: r3(-s.d), speed: r3(s.speed), airborne: !!s.airborne, score: game.score, gatesPassed: game.gatesPassed, gatesMissed: game.gatesMissed,
       time: r3(game.time), distance: r3(s.d), courseLength: course.length, steer: r3(s.steer), tuck: s.tuck ? 1 : 0, brake: s.brake ? 1 : 0,
       combo: game.combo, mult: game.mult, turbo: r3(game.turbo), turboActive: s.turboT > 0, nearMisses: game.nearMisses,
-      heading: r3(s.heading), air: r3(s.air), airTime: r3(s.airTime), spin: r3(s.spinA), spins: s.spins, bestSpin: game.bestSpin, crashes: game.crashes, countdown: r3(game.countdown), gates: course.gates.length, best: game.best };
+      kmh: kmh(s.speed), grade: game.result ? game.result.grade : '', heading: r3(s.heading), air: r3(s.air), airTime: r3(s.airTime), spin: r3(s.spinA), spins: s.spins, bestSpin: game.bestSpin, crashes: game.crashes, countdown: r3(game.countdown), gates: course.gates.length, best: game.best };
   },
   lens: () => ({ ...LENS }),
   camera() {
     const s = game.skier;
     return { behind: r3(s.d + camera.position.z), height: r3(camera.position.y - skier.worldPos.y), lateral: r3(camera.position.x - s.x), roll: r3(cam.roll), yaw: r3(cam.yaw), fov: r3(camera.fov) };
   },
-  perf: () => ({ fps: r3(fps), low: LOW, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pops: world.popCount() }),
+  perf: () => ({ fps: r3(fps), low: LOW, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pops: world.popCount(), rush: rushShown, rushHot }),
   debug: {
     skipCountdown() { if (game.phase === 'title' || game.phase === 'finished') startRun(); game.skipCountdown(); },
     teleport(d) {
@@ -258,6 +320,11 @@ const hook = window.__game = {
     sfx: () => ({ map: EVENT_SOUNDS, calls: { ...arcade.calls }, levels: arcade.levels, muted }),
     nextGate: () => { const q = course.gates.find((g) => g.d > game.skier.d); return q ? { d: q.d, x: q.x, half: q.half, color: q.color } : null; },
     nearestGate: () => game.nearestGate(),
+    /** Standing pieces between the lens and the skier (0 = a clear view); occluders(true) names them. */
+    occluders: (detail = false) => occluders(detail),
+    /** The HUD's callouts now: the hero card on show, how many hero cards and chips are up, the off-screen gate arrow. */
+    hud: () => hud.state,
+    gateArrow: () => (game.phase === 'run' ? gateArrow() : 0),
     nearestRamp: () => game.nearestRamp(),
     setInvincible(on) { game.invincible = !!on; },
     key(code, down = true) { if (down) keys.add(code); else keys.delete(code); },

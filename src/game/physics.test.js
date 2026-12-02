@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, centreX, EDGE, HALF_W } from './course.js';
-import { createSkier, stepSkier, airPoints, trickPoints, PHYS } from './physics.js';
+import { createSkier, stepSkier, airPoints, trickPoints, PHYS, kmh } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
@@ -14,7 +14,17 @@ describe('skier physics', () => {
   it('slides downhill and reaches a terminal speed', () => {
     const s = createSkier(20); run(s, {}, 12);
     expect(s.d).toBeGreaterThan(100);
-    expect(s.speed).toBeGreaterThan(14); expect(s.speed).toBeLessThan(19);
+    expect(s.speed).toBeGreaterThan(17.5); expect(s.speed).toBeLessThan(20);
+  });
+  it('is fast: cruising reads 70-90 km/h, a tuck passes 25 m/s (about 110 km/h), turbo about 140', () => {
+    const a = createSkier(20), b = createSkier(20), c = createSkier(20);
+    run(a, {}, 8); run(b, { tuck: true }, 8);
+    expect(kmh(a.speed)).toBeGreaterThanOrEqual(70); expect(kmh(a.speed)).toBeLessThanOrEqual(90);
+    expect(b.speed).toBeGreaterThan(25); expect(kmh(b.speed)).toBeGreaterThan(104); expect(kmh(b.speed)).toBeLessThan(120);
+    run(c, { tuck: true }, 6); c.turboT = PHYS.turboTime; c.speed += PHYS.turboKick; run(c, { tuck: true }, PHYS.turboTime - 0.05);
+    expect(kmh(c.speed)).toBeGreaterThan(132); expect(kmh(c.speed)).toBeLessThan(155);
+    // and it gets there quickly: 60 km/h on the dial within 2.5 s of the start
+    const d = createSkier(20); run(d, {}, 2.5); expect(kmh(d.speed)).toBeGreaterThan(60);
   });
   it('tuck is faster, snowplow is slower', () => {
     const a = createSkier(20), b = createSkier(20), c = createSkier(20);
@@ -95,7 +105,7 @@ describe('skier physics', () => {
   it('is stable with a coarse step', () => {
     const s = createSkier(20);
     for (let t = 0; t < 10; t += 1 / 30) stepSkier(s, { steer: Math.sin(t) }, course, 1 / 30, { invincible: true });
-    expect(Number.isFinite(s.x + s.d + s.speed)).toBe(true); expect(s.speed).toBeLessThan(26);
+    expect(Number.isFinite(s.x + s.d + s.speed)).toBe(true); expect(s.speed).toBeLessThan(30);
   });
 });
 

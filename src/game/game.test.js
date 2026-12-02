@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse } from './course.js';
-import { createGame, formatTime, finishBonus, comboMult, RULES } from './game.js';
+import { generateCourse, nextGate, GATE_HALF } from './course.js';
+import { createGame, formatTime, finishBonus, comboMult, gradeFor, steerAssist, RULES } from './game.js';
+import { createSkier } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
@@ -57,7 +58,7 @@ describe('gates and score', () => {
     expect(g.phase).toBe('finished');
     expect(finish.result.gatesPassed).toBe(course.gates.length);
     expect(finish.result.crashes).toBe(0);
-    expect(finish.result.time).toBeGreaterThan(60); expect(finish.result.time).toBeLessThan(95);
+    expect(finish.result.time).toBeGreaterThan(60); expect(finish.result.time).toBeLessThan(100);
     expect(finish.result.isBest).toBe(true); expect(g.best.score).toBe(g.score);
     expect(finish.result.score).toBeGreaterThan(course.gates.length * RULES.gatePoints);
     // after the line the skier snowploughs to a stop
@@ -189,5 +190,76 @@ describe('arcade layer: combo, near misses, turbo', () => {
     g.teleport(o.d - 10); g.skier.x = o.x; g.combo = 4; g.turbo = 0.8;
     stepFor(g, 1.2);
     expect(g.phase).toBe('crashed'); expect(g.combo).toBe(0); expect(g.turbo).toBeCloseTo(0.4, 6);
+  });
+});
+
+describe('gates are fair', () => {
+  /** A simple bot: proportional steering straight at the next gate's centre, nothing else. */
+  const bot = (seed, extra = {}) => {
+    const c = generateCourse(seed), g = createGame(c); g.start(); g.skipCountdown();
+    let guard = 0;
+    while (g.phase !== 'finished' && guard++ < 120 * 300) {
+      const s = g.skier, q = nextGate(c, s.d);
+      g.step(DT, { steer: Math.max(-1, Math.min(1, ((q ? q.x : s.x) - s.x) * 0.5 - s.heading * 1.5)), ...extra });
+    }
+    return g.result;
+  };
+  it('a bot steering straight at the next gate passes at least 9 in 10 (cruising and tucked)', () => {
+    for (const seed of [1, 2, 3]) for (const extra of [{}, { tuck: true }]) {
+      const r = bot(seed, extra);
+      expect(r.gates).toBeGreaterThanOrEqual(18);
+      expect(r.gatesPassed).toBeGreaterThanOrEqual(Math.ceil(r.gates * 16 / 18));
+    }
+  });
+  it('the gap is wide (4.5 m each side of the centre)', () => { expect(GATE_HALF).toBeGreaterThanOrEqual(4.5); });
+  it('the gate magnet eases a skier who would clip the pole into the gap, close to the gate only', () => {
+    const gate = { d: 100, x: 0, half: GATE_HALF };
+    const s = createSkier(90, GATE_HALF + 0.8);   // lined up 0.8 m outside the pole
+    for (let t = 0; t < 0.6; t += DT) steerAssist(s, gate, DT);
+    expect(Math.abs(s.x)).toBeLessThan(GATE_HALF);                               // now inside the gap
+    expect(Math.abs(s.x)).toBeGreaterThanOrEqual(GATE_HALF - RULES.assistInner - 1e-6);   // and no further than the safe line
+    const far = createSkier(100 - RULES.assistRange - 5, GATE_HALF + 0.8); expect(steerAssist(far, gate, DT)).toBe(0);
+    const wide = createSkier(90, GATE_HALF + RULES.assistReach + 1); expect(steerAssist(wide, gate, DT)).toBe(0);   // clearly going round: left alone
+    const centred = createSkier(90, 1); expect(steerAssist(centred, gate, DT)).toBe(0);
+    const flying = createSkier(90, GATE_HALF + 0.8); flying.airborne = true; expect(steerAssist(flying, gate, DT)).toBe(0);
+    expect(RULES.assistRate * DT).toBeLessThan(0.05);   // light: a drift, never a snap
+    // it never argues with the player: steering away from the gap switches it off, steering toward it or hands off does not
+    const away = createSkier(90, GATE_HALF + 0.8); expect(steerAssist(away, gate, DT, 1)).toBe(0);
+    const toward = createSkier(90, GATE_HALF + 0.8); expect(steerAssist(toward, gate, DT, -1)).toBeLessThan(0);
+    const other = createSkier(90, -(GATE_HALF + 0.8)); expect(steerAssist(other, gate, DT, -1)).toBe(0); expect(steerAssist(other, gate, DT, 0)).toBeGreaterThan(0);
+  });
+  it('the magnet turns a near miss into a pass in the run', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    const g0 = course.gates[0];
+    g.teleport(g0.d - 30, g0.x + g0.half + 0.9);
+    const ev = stepFor(g, 4);
+    expect(ev.find((e) => e.type === 'gate').passed).toBe(true); expect(g.assisted).toBeGreaterThan(0.5);
+  });
+});
+
+describe('the finish grade', () => {
+  it('stamps S / A / B / C by score', () => {
+    const [[, s], [, a], [, b]] = RULES.grades, full = { gatesPassed: 20, gates: 20 };
+    expect(gradeFor({ score: s, ...full })).toBe('S'); expect(gradeFor({ score: s - 1, ...full })).toBe('A');
+    expect(gradeFor({ score: a, ...full })).toBe('A'); expect(gradeFor({ score: a - 1, ...full })).toBe('B');
+    expect(gradeFor({ score: b, ...full })).toBe('B'); expect(gradeFor({ score: b - 1, ...full })).toBe('C');
+    expect(gradeFor({ score: 0, ...full })).toBe('C'); expect(gradeFor()).toBe('C');
+    expect(s).toBeGreaterThan(a); expect(a).toBeGreaterThan(b);
+  });
+  it('the top stamps need the gates as well as the points', () => {
+    const big = RULES.grades[0][1] * 2;
+    expect(gradeFor({ score: big, gatesPassed: 18, gates: 20 })).toBe('S');
+    expect(gradeFor({ score: big, gatesPassed: 16, gates: 20 })).toBe('A');
+    expect(gradeFor({ score: big, gatesPassed: 12, gates: 20 })).toBe('B');
+    expect(gradeFor({ score: big, gatesPassed: 4, gates: 20 })).toBe('C');
+  });
+  it('the result carries the grade and the clear stats the finish card prints', () => {
+    const g = createGame(course); g.start(); g.skipCountdown(); g.invincible = true;
+    let fin = null, guard = 0;
+    while (!fin && guard++ < 120 * 300) fin = g.step(DT, { ...seek(g, course.lineX(g.skier.d + 9)), tuck: true }).find((e) => e.type === 'finish') || null;
+    const r = fin.result;
+    expect(['S', 'A', 'B', 'C']).toContain(r.grade); expect(r.grade).toBe(gradeFor(r));
+    for (const k of ['bestAir', 'bestSpin', 'bestCombo', 'bestMult', 'nearMisses', 'gatesPassed', 'gates', 'topSpeed']) expect(Number.isFinite(r[k])).toBe(true);
+    expect(r.bestMult).toBe(comboMult(r.bestCombo)); expect(r.topSpeed).toBeGreaterThan(25);
   });
 });

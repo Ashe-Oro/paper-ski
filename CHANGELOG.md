@@ -2,6 +2,17 @@
 
 All notable changes to Paper Ski are recorded here.
 
+## [1.2.0] - 2026-12-02
+- **Callouts you can read.** One big cut-paper card at a time slams in near the top of the screen (GATE SMASH!, NEAR MISS!, BIG AIR!, 720!, TURBO!, COMBO x3, CRASH!) and folds away in under a second. Points and combo steps go to a small strip under the score, so the course ahead stays clear. Every card's lettering is high contrast (the old blue-on-blue COMBO card is gone).
+- **Nothing blocks the view.** Any tree, pennant or marker the camera would fly through slaps flat on its hinge as you pass. Gates fold flat, away down the hill, the moment you go through (or past) them.
+- **One gate design, and it is fair.** Every gate is two tall striped poles with a pennant arch and a fat chevron on the snow, red and blue in turn. The gap is a third wider, a trail of small paper chevrons in the next gate's colour marks the racing line, a light magnet eases you into the gap if you are about to clip a pole (it never fights your steering), and an arrow card points the way when the next gate is off screen.
+- **Much faster.** Cruising reads about 80 km/h, a tuck about 115, turbo about 145, and you are up to speed in a couple of seconds. Turbo fires with a white paper flash, a kick of the lens and a shake; the rush strips double in number and length at speed and turn orange and yellow in turbo. Big landings throw shockwave rings of paper shards sized by your air time. Trick air now flies straight, so spinning no longer drags you off the next gate.
+- **A longer run** (1.7 km, 21 gates, four ramps, four mogul fields) to match the speed: about a minute flat out.
+- **More craft in the snow.** Scored fold lines on every fold of the sheet (deep lilac in the valleys, scuffed white on the ridges), cut-paper snow drifts, sparkle flecks, orange accordion-fold safety net and striped marker poles along the piste, moguls shaded as folded card.
+- **Crashes hit harder.** A beat of slow motion, a red-and-yellow CRASH! card, skis and poles flying as big paper shards.
+- **A finish card that reads like an arcade results screen.** Time, Gates, Biggest Air, Best Spin, Best Combo and Near Misses flip in one row at a time, the score counts up, and a grade (S, A, B or C) is stamped on with a thump.
+- In the air the camera now moves in on the skier instead of pulling back.
+
 ## [1.1.0] - 2026-12-02
 - The chase camera rises with jumps and swings clear of the skier during a tumble.
 - White cardstock snow shows broad lilac folds, continuous ski tracks and bigger paper spray on fast carves. Quick edge changes bite into the snow and briefly scrub speed.

@@ -24,7 +24,7 @@ try {
   await page.waitForFunction(() => window.__game?.ready, null, { timeout: 90000 });
   const shot = async (n) => {
     await page.screenshot({ path: `${OUT}/${n}.png` });
-    console.log('shot', n, JSON.stringify(await page.evaluate(() => { const g = window.__game, s = g.state(), c = g.camera(); return { fps: g.perf().fps, d: s.distance, phase: s.phase, gatesPassed: s.gatesPassed, gatesMissed: s.gatesMissed, score: s.score, air: s.air, spin: s.spin, screen: g.debug.screen(), cam: { behind: c.behind, height: c.height, lateral: c.lateral } }; })));
+    console.log('shot', n, JSON.stringify(await page.evaluate(() => { const g = window.__game, s = g.state(), c = g.camera(); return { fps: g.perf().fps, d: s.distance, phase: s.phase, kmh: s.kmh, gatesPassed: s.gatesPassed, gatesMissed: s.gatesMissed, score: s.score, air: s.air, spin: s.spin, screen: g.debug.screen(), cam: { behind: c.behind, height: c.height, lateral: c.lateral, fov: c.fov }, occluders: g.debug.occluders(true), hud: g.debug.hud(), rush: g.perf().rush }; })));
   };
   const G = (fn, arg) => page.evaluate(fn, arg);
   const only = process.argv[5] ? new Set(process.argv[5].split(',')) : null;   // e.g. "air,crash": just those groups
@@ -42,10 +42,16 @@ try {
     await sleep(1200); await page.keyboard.down('ArrowRight'); await sleep(800); await shot('06b-carve-fast'); await page.keyboard.up('ArrowRight'); await page.keyboard.up('ArrowUp');
     await page.keyboard.down('ArrowDown'); await sleep(450); await shot('07-brake'); await page.keyboard.up('ArrowDown');
   }
+  if (want('turbo')) {
+    // turbo: tuck at mid-course, fill the meter, catch the flash card, then the kick (FOV wide, orange rush strips)
+    await G(() => window.__game.debug.teleport(505)); await page.keyboard.down('ArrowUp'); await sleep(2600); await shot('06c-tuck-fast');
+    await G(() => { window.__game.debug.game.turbo = 1; }); await sleep(450); await shot('06d-turbo'); await sleep(900); await shot('06e-turbo-late');
+    await page.keyboard.up('ArrowUp');
+  }
   if (want('gate')) {
     // a real gate pass: line up 25 m before the next gate at the gate's own x, hold still, catch the pass
-    const gate = await G(() => { const g = window.__game.debug.nextGate(); window.__game.debug.teleportTo(g.d - 25, g.x); return g; });
-    await page.waitForFunction((d) => window.__game.state().distance > d - 9, gate.d, { timeout: 8000 }).catch(() => {});
+    const gate = await G(() => { const g = window.__game.debug.nextGate(); window.__game.debug.teleportTo(g.d - 45, g.x + 1.5); return g; });
+    await page.waitForFunction((d) => window.__game.state().distance > d - 24, gate.d, { timeout: 8000 }).catch(() => {});
     await shot('08-gate-approach');
     await page.waitForFunction((d) => window.__game.state().distance > d + 2.5, gate.d, { timeout: 8000 }).catch(() => {});
     await sleep(140); await shot('08-gate');
@@ -78,7 +84,7 @@ try {
   if (want('finish')) {
     await G(() => { window.__game.debug.setInvincible(true); window.__game.debug.teleport(window.__game.state().courseLength - 60); }); await sleep(1500); await shot('14-finish-approach');
     await page.waitForFunction(() => window.__game.state().phase === 'finished', null, { timeout: 20000 }).catch(() => {});
-    await sleep(2000); await shot('15-finish-sheet');
+    await sleep(700); await shot('15a-finish-rows'); await sleep(1900); await shot('15-finish-sheet');
   }
   console.log('sfx', JSON.stringify(await G(() => { const x = window.__game.debug.sfx(); return { calls: x.calls, events: Object.keys(x.map).length }; })));
 } finally {

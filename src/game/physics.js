@@ -4,13 +4,13 @@
 import { centreX, featureHeight, rampAt, hitObstacle, HALF_W, EDGE } from './course.js';
 
 export const PHYS = {
-  pull: 6.0,            // acceleration down the fall line (m/s^2)
-  drag1: 0.12, drag2: 0.0137,        // normal stance: terminal ~17 m/s (61 km/h)
-  tuck1: 0.08, tuck2: 0.0068, tuckPush: 0.6,   // tuck: terminal ~25 m/s (90 km/h)
-  brake: 9.0, brakeV: 0.5, brakeFloor: 2.6,    // snowplow: strong, down to a crawl
-  carveDrag: 0.24,      // extra drag per radian of heading per m/s
+  pull: 9.0,            // acceleration down the fall line (m/s^2): up to speed in a couple of seconds
+  drag1: 0.15, drag2: 0.01704,       // normal stance: terminal 19 m/s (reads ~82 km/h on the HUD)
+  tuck1: 0.10, tuck2: 0.010466, tuckPush: 1.0,   // tuck: terminal 26.5 m/s (~114 km/h)
+  brake: 11.0, brakeV: 0.5, brakeFloor: 2.6,    // snowplow: strong, down to a crawl
+  carveDrag: 0.17,      // extra drag per radian of heading per m/s
   maxHeading: 0.62,     // radians off the fall line at full steer
-  headingRate: 5.2, steerRate: 12, airSteer: 0.2, spinSteer: 0.05,
+  headingRate: 5.2, steerRate: 12, airSteer: 0.2, trickStraighten: 0.3,   // trick air: Left / Right spin, the flight squares up to the fall line
   gravity: 13,          // in the air, relative to the slope
   jump: 4.9, rampPop: 3.4, lipBoost: 1.0, lipMax: 7.5, popMax: 11.3, popSpeed: 0.04, popTurbo: 0.7,   // ramps are explosive: 2 s and more of hang time when popped
   coyote: 0.3,          // Space this long after rolling off a lip still pops the jump
@@ -18,11 +18,16 @@ export const PHYS = {
   spinSnap: 0.3,        // seconds before touchdown the spin stops listening and squares up for the landing
   spinSafe: 1.75,       // radians off straight (about 100 degrees) you can still land; past that it is a wipeout
   edgeArm: 0.34, edgeWindow: 0.7, edgeBleed: 0.05, edgeMinSpeed: 8,   // snapping from one hard carve to the other: the edges bite
-  turboPush: 5.0, turboTime: 2.6,           // a turbo burst: seconds of extra shove, tuck drag
-  softDrag: 0.55,       // per metre off the piste
+  turboPush: 5.5, turboKick: 3.0, turboTime: 3.0,   // a turbo burst: an instant kick, then seconds of shove on tuck drag, toward ~33 m/s (~143 km/h)
+  airPull: 0.25, airDrag: 0.06,   // in the air: a share of the pull, a little drag (a flight holds its speed, it does not add much)
+  softDrag: 0.8,       // per metre off the piste
   crashTime: 1.25, invulnTime: 1.6, recoverSpeed: 5,
   minAir: 0.12,         // a hop shorter than this never counts as air
 };
+
+/** What the HUD speedometer reads for a speed in m/s: arcade km/h (a little generous, like every arcade racer). */
+export const KMH = 4.32;
+export const kmh = (v) => Math.round(v * KMH);
 
 export function createSkier(d = 0, x = centreX(d)) {
   return { x, d, speed: 0, heading: 0, steer: 0, tuck: false, brake: false,
@@ -50,8 +55,9 @@ export function stepSkier(s, input, course, dt, opts = {}) {
   if (Math.abs(s.steer) < 1e-4) s.steer = 0;
 
   // heading follows the steering (weakly in the air), speed follows the slope
-  const authority = s.airborne ? (s.offRamp ? P.spinSteer : P.airSteer) : 1;   // in trick air Left / Right spin instead
-  const target = crashed ? s.heading : s.steer * P.maxHeading;
+  const trickAir = s.airborne && s.offRamp;                                    // in trick air Left / Right spin instead
+  const authority = s.airborne ? (trickAir ? P.trickStraighten : P.airSteer) : 1;
+  const target = crashed ? s.heading : trickAir ? 0 : s.steer * P.maxHeading;
   s.heading += (target - s.heading) * (1 - Math.exp(-dt * P.headingRate * authority));
   // edge grip: snapping from a hard carve one way to a hard carve the other bites (a short speed bleed, an event)
   s.edgeT += dt;
@@ -63,7 +69,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
   const u = Math.abs(s.x - centreX(s.d)), soft = Math.max(0, u - HALF_W);
   let a;
   if (crashed) a = -s.speed * 3.2;
-  else if (s.airborne) a = P.pull * 0.35 * Math.cos(s.heading) - 0.02 * s.speed;
+  else if (s.airborne) a = P.pull * P.airPull * Math.cos(s.heading) - P.airDrag * s.speed;
   else {
     const turbo = s.turboT > 0, slick = tuck || turbo;
     const d1 = slick ? P.tuck1 : P.drag1, d2 = slick ? P.tuck2 : P.drag2;

@@ -15,7 +15,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 export function buildSkier({ scene, paper }) {
   const mat = (color, flat = true) => { const m = paperMaterial({ color, map: paper.map, normalMap: paper.normalMap, normalScale: 0.6 }); m.flatShading = flat; return m; };
   const root = new THREE.Group(), tumble = new THREE.Group(), lean = new THREE.Group();
-  root.add(tumble); tumble.add(lean); scene.add(root); root.scale.setScalar(SCALE);
+  root.add(tumble); tumble.add(lean); scene.add(root); root.scale.setScalar(SCALE); root.userData.noOcclude = true;
   const add = (geo, m, parent = lean) => { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh; };
   const unitBox = (w, d) => { const g = new THREE.BoxGeometry(w, 1, d); g.translate(0, 0.5, 0); return g; };
   const _d = new THREE.Vector3();
@@ -77,7 +77,7 @@ export function buildSkier({ scene, paper }) {
   const bitGeo = new THREE.BufferGeometry();
   bitGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.09, 0, 0.05, 0.1, 0, 0.04, 0, 0, -0.11], 3)); bitGeo.computeVertexNormals();
   const bitMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const bits = new THREE.InstancedMesh(bitGeo, bitMat, N); bits.frustumCulled = false; bits.count = N;
+  const bits = new THREE.InstancedMesh(bitGeo, bitMat, N); bits.frustumCulled = false; bits.count = N; bits.userData.noOcclude = true;
   bits.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3).fill(1), 3);
   scene.add(bits);
   const bit = Array.from({ length: N }, () => ({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), ax: new THREE.Vector3(1, 0, 0), spin: 0, a: 0, s: 1 }));
@@ -117,7 +117,7 @@ export function buildSkier({ scene, paper }) {
     for (let i = 0; i < segs; i++) { const v = i * 4; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx); geo.setDrawRange(0, 0);
     const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }); mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
-    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; scene.add(mesh);
+    const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.userData.noOcclude = true; scene.add(mesh);
     const prev = new Float32Array(6); let have = false, n = 0;
     return {
       /** Add the next cross-section (left and right edge points); a break starts a new strip. */
@@ -143,33 +143,35 @@ export function buildSkier({ scene, paper }) {
   const liftTracks = () => { for (const t of tracks) { t.main.lift(); t.lip.lift(); } trackDown = false; };
 
   // the landing shockwave: a ring of paper shards hinged on the snow that flips up outward and slaps back down
-  const RING = 16, rings = [];
+  const RING = 22, rings = [];
   {
     const sh = new THREE.Shape([new THREE.Vector2(-0.34, 0), new THREE.Vector2(0.34, 0), new THREE.Vector2(0.1, 1.15), new THREE.Vector2(-0.14, 0.7)]);
-    const geo = new THREE.ShapeGeometry(sh), front = new THREE.MeshBasicMaterial({ color: '#ffffff' }), back = new THREE.MeshBasicMaterial({ color: '#c3caf0', side: THREE.BackSide });
-    for (let k = 0; k < 2; k++) {
-      const g = new THREE.Group(); g.visible = false; g.rotation.x = -SLOPE_A; scene.add(g);
+    const geo = new THREE.ShapeGeometry(sh), fronts = [new THREE.MeshBasicMaterial({ color: '#ffffff' }), new THREE.MeshBasicMaterial({ color: '#e9ecfb' }), new THREE.MeshBasicMaterial({ color: '#f6efe0' })], back = new THREE.MeshBasicMaterial({ color: '#b7bfee', side: THREE.BackSide });
+    for (let k = 0; k < 4; k++) {
+      const g = new THREE.Group(); g.visible = false; g.rotation.x = -SLOPE_A; g.userData.noOcclude = true; scene.add(g);
       const parts = [];
       for (let i = 0; i < RING; i++) {
         const yawG = new THREE.Group(), pivot = new THREE.Group(); yawG.rotation.y = (i / RING) * Math.PI * 2 + (i % 2) * 0.12;
-        const m = new THREE.Mesh(geo, front), m2 = new THREE.Mesh(geo, back); m.castShadow = true; m.scale.setScalar(0.8 + (i % 3) * 0.22); m2.scale.copy(m.scale);
+        const m = new THREE.Mesh(geo, fronts[i % 3]), m2 = new THREE.Mesh(geo, back); m.castShadow = true; m.scale.setScalar(0.7 + (i % 3) * 0.2); m2.scale.copy(m.scale);
         pivot.add(m, m2); yawG.add(pivot); g.add(yawG); parts.push({ yawG, pivot, i });
       }
-      rings.push({ g, parts, t: 9, power: 1 });
+      rings.push({ g, parts, t: 9, power: 1, live: false });
     }
   }
   let ringI = 0;
-  /** A landing: pos on the snow, power 0.5 (a hop) .. 1.6 (a huge slam). */
-  function shock(pos, power = 1) {
-    const r = rings[ringI++ % rings.length]; r.t = 0; r.power = power; r.g.position.copy(pos); r.g.position.y += 0.05; r.g.visible = true; r.g.scale.setScalar(0.75 + power * 0.5);
+  /** A landing: pos on the snow, power 0.5 (a hop) .. 2.5 (a huge slam); delay = seconds before this ring starts. */
+  function shock(pos, power = 1, delay = 0) {
+    const r = rings[ringI++ % rings.length]; r.t = -delay; r.power = power; r.g.position.copy(pos); r.g.position.y += 0.05; r.g.visible = delay <= 0; r.live = true; r.g.scale.setScalar(0.8 + Math.min(2.5, power) * 0.2);
   }
   function updateRings(dt) {
     for (const r of rings) {
-      if (!r.g.visible) continue;
+      if (!r.live) continue;
       r.t += dt;
-      const T = 0.62, u = r.t / T;
-      if (u >= 1) { r.g.visible = false; continue; }
-      const rad = 0.7 + (1 - Math.exp(-u * 3.2)) * (1.9 + r.power * 1.5), up = Math.sin(Math.PI * Math.min(1, u * 1.08)) ** 0.8 * (0.95 + 0.25 * r.power);
+      if (r.t < 0) continue;
+      const T = 0.62 + 0.08 * r.power, u = r.t / T;
+      r.g.visible = u < 1;
+      if (u >= 1) { r.live = false; continue; }
+      const rad = 0.7 + (1 - Math.exp(-u * 3.2)) * (1.6 + r.power * 2.1), up = Math.sin(Math.PI * Math.min(1, u * 1.08)) ** 0.8 * (0.95 + 0.25 * r.power);
       for (const p of r.parts) {
         const stagger = Math.max(0, Math.min(1, up * (0.85 + (p.i % 4) * 0.07)));
         p.pivot.position.set(0, 0, -rad * (0.9 + (p.i % 3) * 0.1)); p.pivot.rotation.x = -Math.PI / 2 + stagger * 1.15;   // lying flat, pointing out; lifts toward upright
@@ -277,7 +279,7 @@ export function buildSkier({ scene, paper }) {
   }
   function reset() {
     for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
-    for (const r of rings) r.g.visible = false;
+    for (const r of rings) { r.g.visible = false; r.live = false; }
     for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true;
     Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, trick: 0, spin: 0, edge: 0, fan: 0 });
   }
