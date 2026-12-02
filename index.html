@@ -23,61 +23,88 @@
   .tag small { font-size: 0.72em; color: #7a5a44; }
   .tag .miss { font-style: normal; color: var(--red); font-size: 0.62em; letter-spacing: 0.04em; text-transform: uppercase; } .tag .miss:empty { display: none; }
   .left { position: absolute; left: max(1em, env(safe-area-inset-left)); top: max(0.9em, env(safe-area-inset-top)); transform: rotate(-1.5deg); }
-  .stack { position: absolute; right: max(1em, env(safe-area-inset-right)); top: max(0.9em, env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 0.5em; align-items: flex-end; }
+  .stack { position: absolute; right: max(16px, env(safe-area-inset-right)); top: max(0.9em, env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 0.5em; align-items: flex-end; }
   .stack .tag { clip-path: polygon(0.7em 0, 100% 0, 100% 100%, 0.7em 100%, 0 50%); padding: 0.32em 0.7em 0.32em 1.2em; }
   .stack .tag:nth-child(1) { transform: rotate(1.2deg); } .stack .tag:nth-child(2) { transform: rotate(-0.8deg); } .stack .tag:nth-child(3) { transform: rotate(0.9deg); }
-  #hud-combo { display: none !important; border-color: var(--blue); } #hud-combo.show { display: flex !important; } #hud-combo b { color: #274f9e; font-size: 1.5em; }
+  #hud-combo { display: none !important; border-color: var(--blue); } #hud-combo.show { display: flex !important; }
+  #hud-combo b { color: #274f9e; font-size: 1.5em; flex: 0 0 1.75em; margin-left: 0.35em; text-align: right; transform-origin: 100% 55%; }
+  #hud-combo.bump b { animation: bumpc 0.3s cubic-bezier(0.3, 1.9, 0.5, 1); } @keyframes bumpc { from { transform: scale(1.22) rotate(-5deg); } to { transform: none; } }
   #hud-combo[data-mult="4"], #hud-combo[data-mult="5"] { border-color: var(--red); background-color: #ffe9a8; } #hud-combo[data-mult="4"] b, #hud-combo[data-mult="5"] b { color: #b3201a; }
-  .tag.bump b { animation: bump 0.35s cubic-bezier(0.3, 1.9, 0.5, 1); } @keyframes bump { from { transform: scale(1.7) rotate(-8deg); } to { transform: none; } }
+  .tag.bump b { animation: bump 0.35s cubic-bezier(0.3, 1.9, 0.5, 1); } @keyframes bump { from { transform: scale(1.3) rotate(-6deg); } to { transform: none; } }
   .tag.bad { animation: wag 0.4s steps(6); border-color: #8f1710; } @keyframes wag { 0%, 100% { translate: 0 0; } 25% { translate: -0.35em 0; } 75% { translate: 0.35em 0; } }
   #turbo { position: absolute; left: 50%; bottom: max(0.9em, env(safe-area-inset-bottom)); transform: translateX(-50%) rotate(-0.8deg); display: flex; align-items: center; gap: 0.6em;
     padding: 0.4em 1em 0.4em 0.8em; border-width: 0.3em; border-color: var(--blue); font-size: 1.5em;
     clip-path: polygon(0 8%, 3% 0, 97% 0, 100% 10%, 100% 90%, 97% 100%, 3% 100%, 0 92%); }
   #turbo span { font-family: var(--display); color: var(--blue); letter-spacing: 0.06em; font-size: 1.15em; }
-  #turbo em { position: absolute; left: 50%; top: -1.55em; transform: translateX(-50%) rotate(-2deg); display: none; padding: 0.05em 0.6em; font-style: normal; font-family: var(--display);
-    color: #fff8e6; background: var(--red); box-shadow: 0.12em 0.16em 0 var(--shadow); white-space: nowrap; }
   #turbo .bar { position: relative; width: 15em; height: 1.6em; background: #d9ceb6; border: 0.16em solid #4a2f1f; overflow: hidden; }
   #turbo .bar::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(20% - 0.14em), #6a4a34 calc(20% - 0.14em) 20%); }
   #turbo .bar i { display: block; height: 100%; width: 0; background: repeating-linear-gradient(115deg, #ffc21f 0 0.8em, #f0701c 0.8em 1.6em); transition: width 0.18s cubic-bezier(0.3, 1.6, 0.5, 1); }
-  #turbo.full { border-color: var(--red); animation: pulse 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) infinite alternate; } #turbo.full em { display: block; } #turbo.full span { color: var(--red); }
+  #turbo.full { border-color: var(--red); animation: pulse 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) infinite alternate; } #turbo.full span { color: var(--red); }
   #turbo.full .bar i { background: repeating-linear-gradient(115deg, #ffd23f 0 0.8em, #d6453a 0.8em 1.6em); }
   #turbo.on { border-color: var(--red); animation: pulse 0.16s steps(2) infinite alternate; } #turbo.on span { color: var(--red); }
   #turbo.on .bar i { background: repeating-linear-gradient(115deg, #d6453a 0 0.8em, #ffd23f 0.8em 1.6em); }
-  @keyframes pulse { from { transform: translateX(-50%) rotate(-0.8deg) scale(1); } to { transform: translateX(-50%) rotate(0.8deg) scale(1.08); } }
+  @keyframes pulse { from { transform: translateX(-50%) rotate(-0.8deg) scale(1); } to { transform: translateX(-50%) rotate(0.8deg) scale(1.06); } }
+  /* the "TURBO is ready" prompt card: slapped ON the gauge when the meter fills (the bar under it is full anyway), with
+     a fuse that burns down to the auto-fire. It never takes more of the frame than the gauge does: the skier stays clear.
+     The how-to hint sits above the gauge. */
+  #lowstack { position: absolute; left: 50%; bottom: 6.6em; transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 0.7em; }
+  #turbo-prompt { position: absolute; left: 50%; bottom: 1.25em; translate: -50% 0; display: none; font-family: var(--display); font-size: 2.05em; line-height: 1; white-space: nowrap; rotate: -2.5deg; filter: drop-shadow(0.08em 0.11em 0 var(--shadow)); }
+  #turbo-prompt.show { display: block; animation: slam 0.24s cubic-bezier(0.3, 1.5, 0.5, 1) both, throb 0.36s steps(3) 0.24s infinite alternate; }
+  #turbo-prompt .under, #turbo-prompt .face { clip-path: polygon(0 16%, 6% 0, 14% 12%, 25% 0, 37% 11%, 50% 0, 63% 11%, 75% 0, 86% 12%, 94% 0, 100% 16%, 97% 50%, 100% 84%, 93% 100%, 84% 89%, 72% 100%, 60% 90%, 48% 100%, 36% 90%, 24% 100%, 13% 89%, 5% 100%, 0 84%, 3% 50%); }
+  #turbo-prompt .under { position: absolute; inset: -0.2em -0.34em; background: #ffd23f; rotate: 2deg; translate: 0.08em 0.08em; }
+  #turbo-prompt .face { position: relative; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 0.5em; padding: 0.26em 1em 0.3em; background: #c8362c var(--sheet, none); background-blend-mode: multiply; color: #fff8e6; }
+  #turbo-prompt b { letter-spacing: 0.04em; text-shadow: 0.05em 0.06em 0 #6e150e; } #turbo-prompt small { font-size: 0.46em; letter-spacing: 0.06em; color: #ffe9a8; }
+  #turbo-prompt .fuse { grid-column: 1 / 3; display: block; height: 0.16em; margin-top: 0.14em; background: #6e150e; } #turbo-prompt .fuse i { display: block; height: 100%; width: 100%; background: #ffd23f; }
+  @keyframes throb { from { scale: 1; } to { scale: 1.09; } }
+  #hud[data-phase="title"] #lowstack, #hud[data-phase="finished"] #lowstack, #hud[data-phase="countdown"] #lowstack,
+  #hud[data-phase="title"] #turbo-prompt, #hud[data-phase="finished"] #turbo-prompt, #hud[data-phase="countdown"] #turbo-prompt { visibility: hidden; }
+  body.touch #lowstack { bottom: 1.2em; } body.touch #turbo-prompt { bottom: auto; top: 0.9em; font-size: 1.3em; }
   #hud[data-phase="title"] #turbo, #hud[data-phase="finished"] #turbo, #hud[data-phase="countdown"] #turbo { visibility: hidden; }
-  body.touch #turbo { bottom: auto; top: max(0.9em, env(safe-area-inset-top)); font-size: 0.95em; } body.touch #turbo em { top: auto; bottom: -1.55em; }
+  body.touch #turbo { bottom: auto; top: max(0.9em, env(safe-area-inset-top)); font-size: 0.95em; }
+  /* a phone held upright: the gauge (and its prompt) sit above the touch buttons, clear of the tags along the top */
+  @media (orientation: portrait) {
+    body.touch #turbo { top: auto; bottom: 9.4em; } body.touch #turbo-prompt { top: auto; bottom: 7.1em; }
+    body.touch #lowstack { bottom: 14.6em; }
+  }
   /* the hero callout: ONE chunky cut-paper card at a quarter of the screen's height. It slams in with an overshoot and
      a tilt and folds away; crisp offsets only (never a blur, never a fade) */
-  #hero { position: absolute; left: 50%; top: 24%; width: 0; height: 0; perspective: 40em; }
-  .hero { position: absolute; left: 0; top: 0; translate: -50% -50%; font-family: var(--display); font-size: 3.5em; line-height: 1; white-space: nowrap; text-align: center;
-    filter: drop-shadow(0.07em 0.1em 0 var(--shadow)); transform-origin: 50% 100%; animation: slam 0.24s cubic-bezier(0.3, 1.5, 0.5, 1) both; rotate: var(--tilt, -3deg); }
+  #hero { position: absolute; left: 50%; top: 15.5%; width: 0; height: 0; perspective: 40em; }   /* in the sky: the course, and a skier in big air, stay clear */
+  body.touch #hero { top: 27%; }
+  @media (orientation: portrait) { body.touch #hero { top: 34%; } }
+  .hero { position: absolute; left: 0; top: 0; translate: -50% -50%; font-family: var(--display); font-size: min(var(--hero-size, 3.2em), 7vw, 6.6vh); line-height: 1; white-space: nowrap; text-align: center;
+    filter: drop-shadow(0.07em 0.1em 0 var(--shadow)); transform-origin: 50% 60%; animation: hero-slam 0.24s ease-out both; rotate: var(--tilt, -3deg); }
   .hero .under, .hero .face { clip-path: polygon(0 20%, 5% 2%, 12% 15%, 21% 0, 31% 13%, 42% 1%, 52% 12%, 63% 0, 73% 13%, 83% 1%, 91% 15%, 97% 3%, 100% 24%, 97% 50%, 100% 78%, 95% 98%, 88% 86%, 78% 100%, 67% 88%, 56% 100%, 45% 89%, 34% 100%, 24% 87%, 14% 100%, 7% 86%, 2% 97%, 0 76%, 3% 50%); }
   .hero .under { position: absolute; inset: -0.16em -0.3em; background: var(--under); rotate: 2.4deg; translate: 0.1em 0.09em; }
   .hero .face { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.04em; padding: 0.2em 0.95em 0.22em; background: var(--face) var(--sheet, none); background-blend-mode: multiply; color: var(--ink); }
   .hero b { letter-spacing: 0.03em; text-shadow: 0.045em 0.055em 0 var(--edge); } .hero small { font-size: 0.5em; letter-spacing: 0.05em; text-shadow: 0.05em 0.06em 0 var(--edge); }
-  .hero.k-miss { font-size: 2.3em; } .hero.k-combo { font-size: 2.7em; } .hero.k-crash, .hero.k-air, .hero.k-turbo { font-size: 3.9em; }
-  .hero.k-crash { animation: slam 0.24s cubic-bezier(0.3, 1.5, 0.5, 1) both, judder 0.36s steps(6) 0.2s; }
+  .hero.k-miss { --hero-size: 2.3em; } .hero.k-combo { --hero-size: 2.7em; } .hero.k-crash, .hero.k-air, .hero.k-turbo { --hero-size: 3.9em; } .hero.k-near { --hero-size: 3.45em; } .hero.k-grab { --hero-size: 3.1em; }
+  .hero.k-near { animation: hero-slam 0.2s ease-out both, judder 0.3s steps(5) 0.18s; }
+  .hero.k-crash { animation: hero-slam 0.24s ease-out both, judder 0.36s steps(6) 0.2s; }
   .hero.out { animation: fold 0.16s ease-in both; }
-  @keyframes slam { 0% { transform: scale(0.3) rotate(-10deg); } 60% { transform: scale(1.14) rotate(2.5deg); } 100% { transform: none; } }
+  @keyframes hero-slam { 0% { transform: rotateX(-70deg) scale(0.75); } 65% { transform: scale(1.06) rotate(1deg); } 100% { transform: none; } }
+  @keyframes slam { 0% { transform: scale(0.3) rotate(-10deg); } 60% { transform: scale(1.1) rotate(2deg); } 100% { transform: none; } }
   @keyframes fold { from { transform: none; } to { transform: rotateX(92deg); } }
   @keyframes judder { 0%, 100% { translate: -50% -50%; } 20% { translate: calc(-50% - 0.09em) calc(-50% + 0.05em); } 60% { translate: calc(-50% + 0.08em) calc(-50% - 0.05em); } }
-  /* the strip under the score card: points and the combo, small, out of the way of the course */
-  #feed { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3em; margin-top: 0.15em; perspective: 30em; }
-  .chip { display: flex; align-items: stretch; font-family: var(--display); font-size: 1.02em; white-space: nowrap; color: var(--ink); background: var(--face) var(--sheet, none); background-blend-mode: multiply;
+  /* Points strip under the score card. Its right edge follows the 16px gutter. */
+  #feed { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3em; margin-top: 0.15em; max-width: min(21em, 60vw); perspective: 30em; }
+  .chip { display: flex; align-items: stretch; max-width: 100%; font-family: var(--display); font-size: 1.02em; color: var(--ink); background: var(--face) var(--sheet, none); background-blend-mode: multiply;
     box-shadow: 0.16em 0.2em 0 var(--shadow); transform-origin: 100% 50%; animation: chip 0.22s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
   .chip i { width: 0.55em; background: var(--tab); flex: none; } .chip span { padding: 0.14em 0.6em 0.14em 0.5em; letter-spacing: 0.03em; }
   .chip.k-combo, .chip.k-air { font-size: 1.2em; } .chip.out { animation: chipout 0.16s ease-in both; }
-  @keyframes chip { from { transform: translateX(1.6em) scale(1.25); } to { transform: none; } } @keyframes chipout { to { transform: rotateX(90deg); } }
-  #hint { position: absolute; left: 50%; bottom: 6.6em; transform: translateX(-50%) rotate(-1deg); } #hint .card { padding: 0.25em 0.9em; font-family: var(--display); font-size: 1.15em; color: #4a2f1f; background-color: #ffe9a8; border-color: #4a2f1f; white-space: nowrap; animation: flap 0.4s cubic-bezier(0.3, 1.8, 0.5, 1) both; transform-origin: 50% 100%; }
-  body.touch #hint { bottom: auto; top: 6.2em; }
+  @keyframes chip { from { transform: translateX(-1.3em) scale(1.12); } to { transform: none; } } @keyframes chipout { to { transform: rotateX(90deg); } }   /* slides in from the left: never past the edge of the screen */
+  #hint { rotate: -1deg; } #hint:empty { display: none; } #hint .card { padding: 0.25em 0.9em; font-family: var(--display); font-size: 1.15em; color: #4a2f1f; background-color: #ffe9a8; border-color: #4a2f1f; white-space: nowrap; animation: flap 0.4s cubic-bezier(0.3, 1.8, 0.5, 1) both; transform-origin: 50% 100%; }
   /* the next gate is off the side of the frame */
   #gate-arrow { position: absolute; top: 44%; display: none; align-items: center; gap: 0.3em; padding: 0.3em 0.7em; font-family: var(--display); font-size: 1.5em; color: #fff8e6; border-color: #fff8e6; animation: nudge 0.5s steps(2) infinite alternate; }
   #gate-arrow.show { display: flex; } #gate-arrow.left { left: 0.8em; } #gate-arrow.right { right: 0.8em; flex-direction: row-reverse; --dx: 0.3em; }
   #gate-arrow.red { background-color: #c8362c; } #gate-arrow.blue { background-color: #274f9e; } #gate-arrow b { font-size: 1.3em; line-height: 1; } #gate-arrow span { font-size: 0.7em; letter-spacing: 0.06em; }
   @keyframes nudge { from { translate: 0 0; } to { translate: var(--dx, -0.3em) 0; } }
   #hud[data-phase="title"] #gate-arrow, #hud[data-phase="finished"] #gate-arrow, #hud[data-phase="countdown"] #gate-arrow { display: none; }
-  /* turbo fires: a white paper card over the frame for two frames */
-  #flash { position: absolute; inset: 0; display: none; background: #fffdf4 var(--sheet, none); background-blend-mode: multiply; } #flash.on { display: block; }
+  /* turbo fires: a starburst of cut-paper shards round the edge of the frame. On for a frame, then every shard flies
+     outward and is gone in 150 ms. Hard edges, no fade; the middle 60 % of the frame is never covered. */
+  #flash { position: absolute; inset: 0; display: none; overflow: hidden; } #flash.on { display: block; }
+  #flash i { position: absolute; inset: 0; background-image: var(--sheet, none); background-blend-mode: multiply; }
+  #flash.on i { animation: shard 0.17s cubic-bezier(0.5, 0, 0.9, 0.5) both; } #flash.hold i { animation-play-state: paused; }
+  @keyframes shard { 0%, 10% { transform: none; } 100% { transform: translate(var(--dx), var(--dy)); } }
   #hud[data-phase="title"] .tag, #hud[data-phase="finished"] .tag { visibility: hidden; }
   #mute { position: absolute; left: 1em; bottom: 1em; font-size: 0.8em; display: none; visibility: visible !important; } #mute.show { display: flex; }
 
@@ -89,15 +116,25 @@
   .logo { font-family: var(--display); font-size: 3.6em; line-height: 0.95; letter-spacing: 0.02em; display: flex; justify-content: center; gap: 0.28em; flex-wrap: wrap; }
   .logo span { color: var(--blue); text-shadow: 0.045em 0.06em 0 #fff8e6, 0.09em 0.12em 0 var(--shadow); transform: rotate(-2deg); }
   .logo .ski { color: var(--red); transform: rotate(2deg); } .logo.small { font-size: 2.8em; }
-  .sub { margin: 0.5em 0 0.9em; color: #7a5a44; font-size: 0.95em; letter-spacing: 0.08em; text-transform: uppercase; }
-  .keys { display: grid; gap: 0.42em; justify-content: center; text-align: left; font-size: 0.92em; margin-bottom: 0.9em; }
-  .keys div { display: flex; align-items: center; gap: 0.35em; } .keys span { margin-left: 0.5em; color: #5a3d2c; }
+  .sub { margin: 0.35em 0 0.6em; color: #7a5a44; font-size: 0.95em; letter-spacing: 0.08em; text-transform: uppercase; }
+  /* the run-select row: three small cards, each a cut-paper picture of its light, its name and its best */
+  .runs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6em; margin: 0 -0.5em 0.3em; }
+  .run { position: relative; pointer-events: auto; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 0.12em; padding: 0.3em 0.3em 0.34em; font: inherit; color: #5a3d2c;
+    background: #fffaf0 var(--sheet, none); background-blend-mode: multiply; border: 0.16em solid #6a4a34; box-shadow: 0.16em 0.22em 0 var(--shadow); rotate: 0.6deg; -webkit-tap-highlight-color: transparent; }
+  .run:nth-child(2) { rotate: -0.8deg; } .run svg { width: 100%; height: 3.3em; display: block; border: 0.09em solid rgba(60, 40, 30, 0.45); }
+  .run b { font-family: var(--display); font-size: 0.78em; letter-spacing: 0.03em; white-space: nowrap; } .run small { font-size: 0.62em; letter-spacing: 0.08em; text-transform: uppercase; color: #7a5a44; }
+  .run em { font-style: normal; font-size: 0.6em; letter-spacing: 0.03em; color: var(--blue); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .run .no { position: absolute; left: -0.5em; top: -0.55em; width: 1.5em; height: 1.5em; display: grid; place-items: center; font-family: var(--display); font-size: 0.85em; color: #fff8e6; background: #6a4a34; border-radius: 50%; rotate: -8deg; }
+  .run.sel { border-color: var(--red); border-width: 0.24em; background-color: #ffe9a8; translate: 0 -0.3em; rotate: -1.6deg; box-shadow: 0.24em 0.5em 0 var(--shadow); } .run.sel .no { background: var(--red); } .run.sel em { color: #b3201a; }
+  .pick { margin: 0.5em 0 0.55em; font-size: 0.72em; letter-spacing: 0.1em; color: #7a5a44; } .pick kbd { font-size: 0.9em; margin-right: 0.3em; }
+  .keys { display: grid; grid-template-columns: auto auto; gap: 0.32em 1.6em; justify-content: center; text-align: left; font-size: 0.86em; margin-bottom: 0.6em; }
+  .keys div { display: flex; align-items: center; gap: 0.3em; } .keys span { margin-left: 0.35em; margin-right: 0.5em; color: #5a3d2c; } .keys .span { grid-column: 1 / 3; justify-content: center; } .keys b { font-family: var(--display); font-size: 0.82em; color: var(--blue); margin-right: 0.4em; }
   kbd { font: inherit; display: inline-block; min-width: 1.9em; padding: 0.12em 0.4em; text-align: center; background: #fffaf0; border: 0.12em solid #6a4a34; box-shadow: 0.12em 0.16em 0 var(--shadow); color: #5a3d2c; }
   kbd.wide { min-width: 5.4em; }
   .go { margin: 0.4em 0 0.3em; font-family: var(--display); font-size: 1.25em; color: var(--red); animation: nod 1.2s ease-in-out infinite; }
   .tiny { margin: 0.2em 0 0; font-size: 0.72em; color: #8a6a54; }
   @keyframes nod { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1.2deg); } }
-  #finish { width: min(36em, 94vw); padding: 1em 1.6em 0.9em; } #finish.thud { animation: thud 0.22s steps(4); }
+  #finish { width: min(36em, 94vw); padding: 1em 1.6em 0.9em; } #f-run { margin: 0.15em 0 0; font-size: 0.8em; } #finish.thud { animation: thud 0.22s steps(4); }
   @keyframes thud { 0%, 100% { translate: 0 0; } 30% { translate: 0.12em 0.2em; } 60% { translate: -0.08em -0.06em; } }
   #finish table { margin: 0.45em auto 0.4em; border-collapse: collapse; font-size: 1.12em; min-width: 82%; perspective: 30em; }
   #finish tr { transform-origin: 50% 0; transform: rotateX(-90deg); visibility: hidden; } #finish tr.in { visibility: visible; transform: none; transition: transform 0.2s cubic-bezier(0.3, 1.9, 0.5, 1); }
@@ -111,6 +148,7 @@
   .stamp.g-B { background-color: #274f9e; outline-color: #274f9e; } .stamp.g-C { background-color: #6a4a34; outline-color: #6a4a34; }
   .stamp.in { visibility: visible; animation: stamp 0.2s cubic-bezier(0.5, 0, 0.9, 0.4) both; } @keyframes stamp { from { transform: scale(3.4) rotate(-24deg); } 80% { transform: scale(0.92); } to { transform: none; } }
   #f-new { visibility: hidden; } #f-new.in { visibility: visible; animation: flap 0.4s cubic-bezier(0.3, 1.8, 0.5, 1) both; transform-origin: 50% 100%; }
+  .back { pointer-events: auto; font: inherit; font-family: var(--display); font-size: 1.3em; padding: 0.3em 0.9em; color: #5a3d2c; background: #fffaf0; border: 0.14em solid #6a4a34; box-shadow: 0.12em 0.16em 0 var(--shadow); }
   #finish td svg { width: 1em; height: 1em; vertical-align: -0.12em; color: #6a4a34; }
   #finish td:last-child { text-align: right; font-family: var(--display); font-variant-numeric: tabular-nums; }
   #finish .best td { border-bottom: 0; color: var(--blue); }
@@ -134,12 +172,12 @@
   #touch button.small { width: 4.4em; height: 3.1em; flex-direction: row; gap: 0.25em; } #touch button.small svg { width: 1.3em; height: 1.3em; }
   #touch button.jump { width: 5.4em; height: 5.4em; border-color: var(--red); border-radius: 50%; color: var(--red); } #touch button.jump span { font-size: 1em; }
   #touch button.on { transform: translate(0.14em, 0.2em); box-shadow: 0.06em 0.08em 0 var(--shadow); background-color: #ffe9a8; }
-  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #5d9bd6; color: #fff8e6; font-family: var(--display); font-size: 1.6em; letter-spacing: 0.1em; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; padding: 1em; text-align: center; background: #5d9bd6; color: #fff8e6; font-family: var(--display); font-size: 1.6em; letter-spacing: 0.1em; }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="loading">FOLDING THE MOUNTAIN…</div>
+<div id="loading" role="status">FOLDING THE MOUNTAIN…</div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

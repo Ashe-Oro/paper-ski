@@ -11,9 +11,11 @@ export const EVENT_SOUNDS = {
   'gate:pass': [['clack', 0.7], ['sting', 2]],
   'gate:smash': [['clack', 1.2], ['sting', 3]],
   'gate:miss': [['buzz']],
-  nearmiss: [['whoosh', 1.2], ['sting', 2]],
+  nearmiss: [['zip', 1.2], ['sting', 2]],
   combo: [['sting', 4]],
   turbo: [['roar']],
+  turbofull: [['ready']],
+  grab: [['snap'], ['sting', 3]],
   jump: [['hop']],
   'jump:ramp': [['whoosh', 1]],
   spin: [['swish']],
@@ -88,6 +90,12 @@ export function createArcadeSfx(getCtx, getOut = null) {
     /** The countdown: a low beep for 3, 2, 1 (go = 0), a long high one for GO (go = 1). */
     beep(go = 0) { return play('beep', (ctx, t) => { if (go) { tone(ctx, t, 'square', 880, 884, 0.42, 0.14); tone(ctx, t, 'triangle', 1320, 1326, 0.42, 0.12); } else tone(ctx, t, 'square', 440, 441, 0.13, 0.13); }); },
     roar() { return play('roar', (ctx, t) => { hiss(ctx, t, 'lowpass', 300, 2800, 1.2, 0.9, 0.42); tone(ctx, t, 'sawtooth', 70, 210, 0.75, 0.13); tone(ctx, t + 0.02, 'square', 140, 420, 0.5, 0.05); }); },
+    /** A close shave: something whips past the ear (a bright band of noise and a tone, both falling fast). */
+    zip(power = 1) { return play('zip', (ctx, t) => { hiss(ctx, t, 'bandpass', 5200, 600, 2.6, 0.2, 0.42 * power); tone(ctx, t, 'sawtooth', 1250, 300, 0.17, 0.09 * power); hiss(ctx, t + 0.03, 'highpass', 3800, 1800, 0.7, 0.13, 0.16 * power); }); },
+    /** The turbo meter is full: two quick rising pips. */
+    ready() { return play('ready', (ctx, t) => { tone(ctx, t, 'square', 660, 664, 0.07, 0.1); tone(ctx, t + 0.09, 'square', 990, 996, 0.13, 0.11); tone(ctx, t + 0.09, 'triangle', 1485, 1490, 0.13, 0.08); }); },
+    /** A grab: a mitt slaps the ski. */
+    snap() { return play('snap', (ctx, t) => { hiss(ctx, t, 'bandpass', 1700, 2600, 2.4, 0.06, 0.34); tone(ctx, t, 'triangle', 420, 760, 0.07, 0.16); }); },
     whoosh(power = 1) { return play('whoosh', (ctx, t) => { hiss(ctx, t, 'bandpass', 500, 2100, 1.5, 0.32, 0.24 * power); }); },
     /** One full turn in the air: a rising swish, a step higher for every turn. */
     swish(n = 1) { return play('swish', (ctx, t) => { const k = 1 + (Math.max(1, n) - 1) * 0.26; hiss(ctx, t, 'bandpass', 700 * k, 3200 * k, 2.2, 0.22, 0.26); tone(ctx, t + 0.08, 'triangle', 660 * k, 990 * k, 0.14, 0.16); }); },

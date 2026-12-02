@@ -13,7 +13,7 @@ describe('callout cards are readable', () => {
     }
   });
   it('covers every shout in the direction: near miss, gate smash, big air, combo, turbo, crash', () => {
-    for (const k of ['near', 'smash', 'air', 'combo', 'turbo', 'crash', 'spin', 'miss']) expect(HERO[k]).toBeTruthy();
+    for (const k of ['near', 'smash', 'air', 'combo', 'turbo', 'crash', 'spin', 'miss', 'grab']) expect(HERO[k]).toBeTruthy();
   });
 });
 
@@ -32,9 +32,17 @@ describe('what each event says', () => {
     expect(calloutFor({ type: 'crash', wipeout: true, bailed: 300 })).toMatchObject({ hero: { kind: 'crash', text: 'WIPEOUT!' }, chips: [{ kind: 'bad', text: '-300 BAILED' }] });
     expect(calloutFor({ type: 'gate', passed: false, penalty: 2, gate }).hero).toMatchObject({ kind: 'miss', sub: '+2s' });
   });
-  it('points and the combo go to the strip; a combo of x3 and up also shouts', () => {
+  it('grabs and threaded shaves shout too', () => {
+    expect(calloutFor({ type: 'grab', kind: 'mute', points: 400 }).hero).toMatchObject({ kind: 'grab', text: 'MUTE GRAB!', sub: '+400' });
+    expect(calloutFor({ type: 'grab', kind: 'tail', points: 200 }).hero).toMatchObject({ kind: 'grab', text: 'TAIL GRAB!' });
+    expect(calloutFor({ type: 'nearmiss', points: 100, thread: true })).toMatchObject({ hero: { kind: 'near', text: 'THREADED!', sub: '+100' }, chips: [{ kind: 'gold', text: '+100 THREADED' }] });
+    expect(calloutFor({ type: 'land', big: true, points: 900, spins: 1, grabs: 2, mult: 1 }).hero.sub).toBe('+900 · 360 · 2 GRABS');
+    expect(calloutFor({ type: 'turbofull' })).toEqual({ hero: null, chips: [] });
+  });
+  it('points go to the strip; the combo is said once: the strip for x2, the big card (not the strip) from x3 up', () => {
     expect(calloutFor({ type: 'combo', mult: 2 })).toEqual({ hero: null, chips: [{ kind: 'combo', text: 'COMBO x2' }] });
-    expect(calloutFor({ type: 'combo', mult: 3 }).hero).toMatchObject({ kind: 'combo', text: 'COMBO x3' });
+    expect(calloutFor({ type: 'combo', mult: 3 })).toEqual({ hero: { kind: 'combo', text: 'COMBO x3', sub: '' }, chips: [] });
+    expect(calloutFor({ type: 'combo', mult: 5 }).chips).toEqual([]);
     expect(calloutFor({ type: 'land', big: false, points: 200, mult: 1 })).toEqual({ hero: null, chips: [{ kind: 'air', text: '+200 AIR' }] });
     expect(calloutFor({ type: 'jump' })).toEqual({ hero: null, chips: [] });
   });

@@ -1,8 +1,9 @@
 // Paper Ski: the paper-card HUD (DOM). Time, speed, gates, score; the title card, countdown flash cards, toasts and the
 // finish sheet. Crisp offset shadows only (no blur anywhere, as the brief demands).
-import { formatTime } from './game/game.js';
+import { formatTime, RULES } from './game/game.js';
 import { kmh, PHYS } from './game/physics.js';
 import { HERO, CHIP, createHeroQueue } from './callouts.js';
+import { THEMES } from './themes.js';
 
 const ICON = {
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="8" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 9v5l3 2M9.5 2.5h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
@@ -18,7 +19,42 @@ function calloutCss() {
   return [...hero, ...chip].join('\n');
 }
 
-export function createHUD({ root = document.body, sheetUrl = '', mobile = false, onStamp = null } = {}) {
+/**
+ * The turbo starburst: hard-edged shards of white and yellow card round the edge of the frame, every one of them
+ * inside the outer `band` (a fifth of the frame on each side), so the middle 60 % stays clear. Pure numbers:
+ * [{ pts: [[x, y] x 3] in % of the frame, ink, dx, dy (the way it flies out, in % of the frame) }].
+ */
+export function burstShards(band = 20) {
+  const inks = ['#ffffff', '#ffd23f', '#fff3c4', '#ffb21f', '#ffffff', '#ffe27a'], out = [];
+  let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const push = (pts, dx, dy) => out.push({ pts, ink: inks[out.length % inks.length], dx, dy });
+  // along the top and the bottom: wide teeth pointing in; along the sides: fewer, taller
+  for (const [edge, n] of [['top', 8], ['bottom', 8], ['left', 4], ['right', 4]]) {
+    for (let i = 0; i < n; i++) {
+      const a = (i + 0.08 + rnd() * 0.1) / n * 100, b = (i + 0.9 - rnd() * 0.1) / n * 100, m = a + (b - a) * (0.25 + rnd() * 0.5), depth = band * (0.5 + rnd() * 0.45);
+      if (edge === 'top') push([[a, 0], [b, 0], [m, depth]], (m - 50) * 0.5, -band * 1.5);
+      else if (edge === 'bottom') push([[a, 100], [b, 100], [m, 100 - depth]], (m - 50) * 0.5, band * 1.5);
+      else if (edge === 'left') push([[0, a], [0, b], [depth, m]], -band * 1.5, (m - 50) * 0.5);
+      else push([[100, a], [100, b], [100 - depth, m]], band * 1.5, (m - 50) * 0.5);
+    }
+  }
+  // the four corners: one big shard each
+  for (const [cx, cy] of [[0, 0], [100, 0], [0, 100], [100, 100]]) { const sx = cx ? -1 : 1, sy = cy ? -1 : 1; push([[cx, cy], [cx + sx * band * 1.05, cy], [cx, cy + sy * band * 1.05]], -sx * band * 1.4, -sy * band * 1.4); }
+  return out;
+}
+
+/** A little cut-paper picture of a run's light for its card on the run-select row (inline SVG, hard edges). */
+function runSwatch(light) {
+  const t = THEMES[light] || THEMES.morning;
+  const flakes = t.flakes ? [[14, 8], [34, 15], [52, 6], [70, 13], [86, 7], [24, 24], [62, 23]].map(([x, y]) => `<path d="M${x} ${y - 3}L${x + 2.6} ${y + 1.5}L${x - 2.6} ${y + 1.5}ZM${x} ${y + 3}L${x + 2.6} ${y - 1.5}L${x - 2.6} ${y - 1.5}Z" fill="#fff"/>`).join('') : '';
+  const sunX = light === 'golden' ? 26 : 78, sunY = light === 'golden' ? 30 : 13, sunR = light === 'golden' ? 11 : 7;
+  return `<svg viewBox="0 0 100 50" preserveAspectRatio="none"><rect width="100" height="50" fill="${t.sky}"/><circle cx="${sunX}" cy="${sunY}" r="${sunR}" fill="${t.sun.disc}" stroke="${t.sun.rim}" stroke-width="2.5"/>
+    <path d="M0 50L0 33L16 17L30 31L44 12L62 34L76 21L100 38L100 50Z" fill="${t.ridges[1]}"/><path d="M44 12L50 20L45 19L41 23L37 21Z M16 17L21 22L15 23L11 22Z" fill="${t.caps[0]}"/>
+    <path d="M0 50L0 40L30 34L58 41L100 33L100 50Z" fill="#f6f4ee"/><path d="M58 41L100 33L100 50L48 50Z" fill="${t.shadow}" opacity="0.45"/>
+    <path d="M8 40l3-9 3 9zM86 37l3.4-10 3.4 10z" fill="#2f6b45"/>${flakes}</svg>`;
+}
+
+export function createHUD({ root = document.body, sheetUrl = '', mobile = false, onStamp = null, onPickRun = null, onBack = null } = {}) {
   const style = document.createElement('style'); style.textContent = calloutCss(); document.head.appendChild(style);
   const el = document.createElement('div');
   el.id = 'hud';
@@ -32,49 +68,56 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       <div class="card tag" id="hud-combo"><small>COMBO</small><b>x1</b></div>
       <div id="feed"></div>
     </div>
-    <div class="card" id="turbo"><span>TURBO</span><div class="bar"><i></i></div><em>FULL! TUCK TO FIRE ▲</em></div>
+    <div class="card" id="turbo"><span>TURBO</span><div class="bar"><i></i></div></div>
+    <div id="turbo-prompt"><i class="under"></i><div class="face"><b>▲ TURBO!</b><small>${mobile ? 'TUCK TO FIRE' : 'PRESS UP TO FIRE'}</small><u class="fuse"><i></i></u></div></div>
+    <div id="lowstack"><div id="hint"></div></div>
     <div id="hero"></div>
-    <div id="hint"></div>
     <div class="card" id="gate-arrow"><b>◀</b><span>GATE</span></div>
-    <div id="flash"></div>
+    <div id="flash">${burstShards().map((q) => `<i style="clip-path:polygon(${q.pts.map(([x, y]) => `${x.toFixed(1)}% ${y.toFixed(1)}%`).join(',')});background-color:${q.ink};--dx:${q.dx.toFixed(1)}vw;--dy:${q.dy.toFixed(1)}vh"></i>`).join('')}</div>
     <div id="count"></div>
     <div class="sheet" id="title">
       <div class="logo"><span>PAPER</span><span class="ski">SKI</span></div>
       <p class="sub">a handmade downhill run</p>
+      <div class="runs" id="runs"></div>
+      <p class="pick">${mobile ? 'TAP A RUN' : '<kbd>◀</kbd><kbd>▶</kbd> CHOOSE A RUN'}</p>
       <div class="keys">
-        <div><kbd>◀</kbd><kbd>▶</kbd> or <kbd>A</kbd><kbd>D</kbd><span>carve</span></div>
-        <div><kbd>▲</kbd> / <kbd>W</kbd><span>tuck, go faster</span></div>
-        <div><kbd>▼</kbd> / <kbd>S</kbd><span>snowplough, brake</span></div>
-        <div><kbd class="wide">SPACE</kbd><span>jump: pop the ramps for BIG AIR</span></div>
-        <div><kbd>◀</kbd><kbd>▶</kbd> in the air<span>spin: 360, 720...</span></div>
+        <div><kbd>◀</kbd><kbd>▶</kbd><span>carve</span></div>
+        <div><kbd>▲</kbd><span>tuck: faster</span></div>
+        <div><kbd class="wide">SPACE</kbd><span>jump</span></div>
+        <div><kbd>▼</kbd><span>brake</span></div>
+        <div class="span"><b>IN THE AIR</b> <kbd>◀</kbd><kbd>▶</kbd><span>spin</span> <kbd>▲</kbd><kbd>▼</kbd><span>grab</span></div>
       </div>
-      <p class="go">${mobile ? 'TAP TO START' : 'PRESS ENTER OR SPACE'}</p>
-      <p class="tiny">follow the chevrons through the gates · gates, close shaves and tricks chain the COMBO and fill TURBO: tuck to fire it · R restart · M mute</p>
+      <p class="go">${mobile ? 'TAP HERE TO START' : 'PRESS ENTER OR SPACE'}</p>
+      <p class="tiny">gates, close shaves and tricks chain the COMBO and fill TURBO: tuck to fire it · A D W S work too · R restart · M mute</p>
     </div>
     <div class="sheet" id="finish">
       <div class="logo small"><span class="ski">FINISH!</span></div>
+      <p class="sub" id="f-run"></p>
       <div class="stamp" id="f-grade"><small>GRADE</small><b>A</b></div>
       <table>
         <tr><td>${ICON.clock} TIME</td><td id="f-time"></td></tr>
         <tr><td>${ICON.gate} GATES</td><td id="f-gates"></td></tr>
         <tr><td>BIGGEST AIR</td><td id="f-air"></td></tr>
-        <tr><td>BEST SPIN</td><td id="f-spin"></td></tr>
+        <tr><td>TRICKS</td><td id="f-spin"></td></tr>
         <tr><td>BEST COMBO</td><td id="f-combo"></td></tr>
         <tr><td>NEAR MISSES</td><td id="f-near"></td></tr>
         <tr class="total"><td>${ICON.star} SCORE</td><td id="f-score"></td></tr>
         <tr class="best"><td>BEST</td><td id="f-best"></td></tr>
       </table>
       <p class="ribbon" id="f-new">NEW BEST!</p>
-      <p class="go">${mobile ? 'TAP TO SKI AGAIN' : 'ENTER OR R TO SKI AGAIN'}</p>
+      <p class="go">${mobile ? 'TAP TO SKI AGAIN' : 'ENTER: SKI AGAIN'}</p>
+      <p class="tiny">${mobile ? '<button class="back" id="f-back">◀ CHOOSE A RUN</button>' : 'ESC: CHOOSE ANOTHER RUN'}</p>
     </div>
     <div class="card tag" id="mute">MUTED</div>`;
   root.appendChild(el);
   const $ = (q) => el.querySelector(q);
+  if ($('#f-back')) $('#f-back').addEventListener('pointerdown', (e) => { e.stopPropagation(); if (onBack) onBack(); });
   const time = $('#hud-time b'), speed = $('#hud-speed b'), gates = $('#hud-gates b'), gatesOf = $('#hud-gates small'), miss = $('#hud-gates .miss'), score = $('#hud-score b');
   const title = $('#title'), finish = $('#finish'), count = $('#count'), mute = $('#mute'), gatesTag = $('#hud-gates');
   const combo = $('#hud-combo'), comboB = $('#hud-combo b'), turbo = $('#turbo'), turboBar = $('#turbo i');
   const heroBox = $('#hero'), feed = $('#feed'), hint = $('#hint'), arrow = $('#gate-arrow'), flashEl = $('#flash'), stamp = $('#f-grade');
-  let last = {}, shownScore = 0, clock = 0, heroEl = null, heroCard = null, finishRun = 0;
+  const prompt = $('#turbo-prompt'), fuse = $('#turbo-prompt .fuse i'), runsBox = $('#runs');
+  let last = {}, shownScore = 0, clock = 0, heroEl = null, heroCard = null, finishRun = 0, flashT = 0, runName = '';
   const queue = createHeroQueue();
   const set = (node, key, v) => { if (last[key] !== v) { last[key] = v; node.textContent = v; } };
   const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -88,7 +131,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
     if (old && old.isConnected) { old.classList.add('out'); slotFreeAt = now + 165; setTimeout(() => old.remove(), 160); }
     if (!card) return;
     const next = heroEl = document.createElement('div'); next.className = `hero k-${card.kind}`;
-    next.style.setProperty('--tilt', `${(card.tilt ?? (Math.random() * 7 - 3.5)).toFixed(1)}deg`);
+    next.style.setProperty('--tilt', `${(card.tilt ?? (Math.random() * 5 - 2.5)).toFixed(1)}deg`);
     next.innerHTML = `<i class="under"></i><div class="face"><b>${esc(card.text)}</b>${card.sub ? `<small>${esc(card.sub)}</small>` : ''}</div>`;
     // the next card goes up only once the last one has folded away: never two in the slot, not even for a frame
     const put = () => { if (heroEl === next && !heroBox.querySelector('.hero')) heroBox.appendChild(next); else if (heroEl === next) setTimeout(put, 30); };
@@ -110,7 +153,9 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       const mult = g.mult, tb = Math.round((s.turboT > 0 ? s.turboT / PHYS.turboTime : g.turbo) * 50) * 2, on = s.turboT > 0, full = g.turbo >= 1 && !on;
       if (last.mult !== mult) { last.mult = mult; comboB.textContent = `x${mult}`; combo.classList.toggle('show', mult > 1); combo.dataset.mult = String(mult); bump(combo); }
       if (last.tb !== tb) { last.tb = tb; turboBar.style.width = `${tb}%`; }
-      if (last.on !== on || last.full !== full) { last.on = on; last.full = full; turbo.classList.toggle('on', on); turbo.classList.toggle('full', full); }
+      if (last.on !== on || last.full !== full) { last.on = on; last.full = full; turbo.classList.toggle('on', on); turbo.classList.toggle('full', full); prompt.classList.toggle('show', full); }
+      // the fuse on the prompt card: when it runs out the turbo fires by itself
+      if (full) { const f = Math.round(Math.max(0, 1 - (g.turboFullT || 0) / RULES.turboAuto) * 20) * 5; if (last.fuse !== f) { last.fuse = f; fuse.style.width = `${f}%`; } }
       const ph = g.phase;
       if (last.phase !== ph) {
         last.phase = ph;
@@ -119,7 +164,12 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
         finish.classList.toggle('show', ph === 'finished');
         if (ph !== 'countdown' && count.textContent !== 'GO') count.innerHTML = '';
         if (ph === 'countdown' || ph === 'title' || ph === 'finished') { queue.clear(); showHero(null); feed.innerHTML = ''; hint.innerHTML = ''; }
-        if (ph !== 'finished') finishRun++;
+        if (ph !== 'finished') {
+          // the finish card folds away, and what was stamped on it goes with it (a row or the grade left marked
+          // "in" would stay visible, edge-on, across the next run)
+          const run = ++finishRun;
+          setTimeout(() => { if (run !== finishRun) return; for (const n of finish.querySelectorAll('.in')) n.classList.remove('in'); finish.classList.remove('thud'); }, 320);
+        }
       }
     },
     count(n) { count.innerHTML = `<div class="flash ${n === 'GO' ? 'go' : ''}">${n}</div>`; if (n === 'GO') setTimeout(() => { if (count.textContent === 'GO') count.innerHTML = ''; }, 900); },
@@ -133,7 +183,7 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       setTimeout(() => { c.classList.add('out'); setTimeout(() => c.remove(), 180); }, 1700);
     },
     /** A quiet how-to line above the turbo gauge. */
-    hint(text, ms = 2200) { hint.innerHTML = `<div class="card">${esc(text)}</div>`; const h = hint.firstChild; setTimeout(() => h.remove(), ms); },
+    hint(text, ms = 2600) { hint.innerHTML = `<div class="card">${esc(text)}</div>`; const h = hint.firstChild; setTimeout(() => h.remove(), ms); },
     /** A gate went by: the gates tag jumps (passed) or shakes red (missed). */
     gate(passed) { bump(gatesTag, passed ? 'bump' : 'bad'); },
     /** The next gate is off the side of the frame: dir -1 (left) | 1 (right) | 0 (in view). */
@@ -142,21 +192,57 @@ export function createHUD({ root = document.body, sheetUrl = '', mobile = false,
       if (last.arrow === key) return;
       last.arrow = key; arrow.className = `card ${dir ? 'show' : ''} ${dir > 0 ? 'right' : 'left'} ${color}`; arrow.firstChild.textContent = dir > 0 ? '▶' : '◀';
     },
-    /** Turbo fires: a white paper card over the whole frame for two frames (a flash card, never a fade or a blur). */
-    flash(ms = 70) { flashEl.classList.add('on'); setTimeout(() => flashEl.classList.remove('on'), ms); },
+    /**
+     * Turbo fires: a starburst of cut-paper shards round the edge of the frame (white and yellow card, hard edges), on
+     * for one frame, then flying outward and gone in about 150 ms. The middle 60 % of the frame is never covered.
+     * hold (ms) keeps the shards in place first (review stills and the centre-pixel check).
+     */
+    flash(hold = 0) {
+      const run = ++flashT;
+      flashEl.classList.remove('on', 'hold'); void flashEl.offsetWidth; flashEl.classList.add('on'); if (hold > 0) flashEl.classList.add('hold');
+      const fly = () => { if (run !== flashT) return; flashEl.classList.remove('hold'); setTimeout(() => { if (run === flashT) flashEl.classList.remove('on'); }, 190); };
+      if (hold > 0) setTimeout(fly, hold); else fly();
+    },
+    /** The run-select row on the title card, with each run's high score and fastest time. */
+    runs(list, picked) {
+      runName = (list.find((r) => r.id === picked) || {}).name || '';
+      runsBox.innerHTML = list.map((r) => `<button class="run${r.id === picked ? ' sel' : ''}" data-run="${r.id}" tabindex="-1"><span class="no">${r.id}</span>${runSwatch(r.light)}<b>${esc(r.name)}</b><small>${esc(r.blurb)}</small><em>${r.best ? `★ ${fmt(r.best.score)} · ${formatTime(r.best.fastest)}` : 'NO RUN YET'}</em></button>`).join('');
+      for (const b of runsBox.querySelectorAll('.run')) b.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (onPickRun) onPickRun(Number(b.dataset.run)); });
+      $('#f-run').textContent = runName;
+    },
+    /** Every HUD piece on screen now as a rectangle: [{ name, x, y, w, h }] (the layout check: all on screen, none overlapping). */
+    layout() {
+      const out = [];
+      const add = (name, node) => {
+        if (!node || !node.isConnected) return;
+        const cs = getComputedStyle(node); if (cs.display === 'none' || cs.visibility === 'hidden') return;
+        const r = node.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
+        out.push({ name, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+      };
+      add('time', $('#hud-time')); add('speed', $('#hud-speed')); add('gates', gatesTag); add('score', $('#hud-score')); add('combo', combo);
+      [...feed.children].forEach((c, i) => add(`chip${i}:${c.textContent}`, c));
+      add('turbo', turbo); add('prompt', prompt.classList.contains('show') ? $('#turbo-prompt .face') : null); add('hint', hint.firstChild);
+      if (heroEl) { add(`hero:${heroCard ? heroCard.text : ''}`, heroEl.querySelector('.under')); }
+      add('arrow', arrow); add('mute', mute);
+      return out;
+    },
     /** What is on screen now (the test hook reads this). */
-    get state() { return { hero: heroCard ? { kind: heroCard.kind, text: heroCard.text } : null, heroes: heroBox.querySelectorAll('.hero').length, chips: feed.children.length, arrow: last.arrow || '0:red', grade: stamp.dataset.grade || '' }; },
+    get state() { return { hero: heroCard ? { kind: heroCard.kind, text: heroCard.text } : null, heroes: heroBox.querySelectorAll('.hero').length, chips: feed.children.length, arrow: last.arrow || '0:red', grade: stamp.dataset.grade || '',
+      flash: flashEl.classList.contains('on'), prompt: prompt.classList.contains('show'), run: runName }; },
     finish(res, best) {
       const run = ++finishRun, rows = [...finish.querySelectorAll('tr')], total = $('#f-score');
       $('#f-time').textContent = formatTime(res.time);
       $('#f-gates').textContent = `${res.gatesPassed} / ${res.gates}`;
       $('#f-air').textContent = `${(res.bestAir || 0).toFixed(1)} s`;
-      $('#f-spin').textContent = res.bestSpin ? `${res.bestSpin * 360}` : 'none';
+      $('#f-spin').textContent = [res.bestSpin ? `${res.bestSpin * 360}` : '', res.grabs ? `${res.grabs} GRAB${res.grabs > 1 ? 'S' : ''}` : ''].filter(Boolean).join(' · ') || 'none';
       $('#f-combo').textContent = `x${res.bestMult || 1}`;
       $('#f-near').textContent = String(res.nearMisses || 0);
-      $('#f-best').textContent = best ? `${best.score.toLocaleString('en-US')} · ${formatTime(best.time)}` : '-';
+      $('#f-best').textContent = best ? `${best.score.toLocaleString('en-US')} · ${formatTime(best.fastest)}` : '-';
       total.textContent = '0';
-      const fresh = $('#f-new'); fresh.style.display = res.isBest ? '' : 'none'; fresh.classList.remove('in');
+      const fresh = $('#f-new');
+      fresh.style.display = res.isBest || res.isFastest ? '' : 'none';
+      fresh.textContent = res.isBest && res.isFastest ? 'NEW RECORDS!' : res.isBest ? 'NEW BEST SCORE!' : 'NEW FASTEST TIME!';
+      fresh.classList.remove('in');
       stamp.className = `stamp g-${res.grade}`; stamp.dataset.grade = res.grade; stamp.querySelector('b').textContent = res.grade;
       rows.forEach((r) => r.classList.remove('in'));
       // one row at a time, then the score counts up, then the grade is stamped on with a thump

@@ -2,6 +2,18 @@
 
 All notable changes to Paper Ski are recorded here.
 
+## [1.3.0] - 2026-12-02
+- **Three runs to choose from.** Pick Morning Glory for crisp morning light, Golden Gulch for five ramps under a low sun, or Flake Falls for a tighter piste in paper snowfall. Each course tracks your highest score and fastest finish separately. Choose with Left / Right, 1–3, or a tap. Press Esc to return to the title.
+- **Big air looks big.** Off a ramp the camera hangs back for a moment, then flies just behind your skis and tips up: you are in the upper middle of the screen against the mountains and the sky, with the course far below. The landing knocks the camera down for a beat and throws a bold ring of paper across the snow, bigger the longer you flew.
+- **Grabs.** In the air, hold Up for a MUTE GRAB or Down for a TAIL GRAB (the same keys as tuck and brake). Each pays 200 points times your combo, links the combo and adds turbo, and they stack with spins.
+- **Close shaves are part of the course now.** Between the gates a pine or rock stands just beside the racing line, with a partner further out. Stay on the line and you are safe; lean in for a NEAR MISS (a wider 1.8 m window, a bigger card, a whip-past sound, the pine rocking in your wake); go through the gap for two in a row and it is THREADED! for double points.
+- **Turbo you will actually use.** When the meter fills, a red "TURBO!" card is slapped on the gauge with a burning fuse: press Up to fire it, or leave it and it fires by itself after two seconds. (The old prompt was never visible.)
+- **No more white-out when turbo fires.** The full-screen flash is gone. Turbo now fires with a starburst of white and yellow paper shards round the edge of the screen that fly outward in a blink; the middle of the screen is never covered.
+- **A clear view of the skier.** The game checks the edges of nearby props as you approach. Both cards of a crossed pine fold flat, rocks press down, and safety nets and lift towers fold away from the piste.
+- **A crafted skier.** A knitted sweater with a snowflake band, a race bib with your run's number on the back, striped trousers with score lines at the knees, goggles with a strap, a red crest on the helmet and printed skis.
+- **Livelier snow.** Cooler, deeper blue-lilac valley folds, higher-contrast flecks and four-point sparkles; rocks are capped with paper snow.
+- **A tidier HUD.** Callout cards fold into place above the course. The combo tag reserves space for its multiplier, and the points strip stays inside the right gutter. Combo callouts use the big card when the multiplier reaches x3 or higher.
+
 ## [1.2.0] - 2026-12-02
 - **Callouts you can read.** One big cut-paper card at a time slams in near the top of the screen (GATE SMASH!, NEAR MISS!, BIG AIR!, 720!, TURBO!, COMBO x3, CRASH!) and folds away in under a second. Points and combo steps go to a small strip under the score, so the course ahead stays clear. Every card's lettering is high contrast (the old blue-on-blue COMBO card is gone).
 - **Nothing blocks the view.** Any tree, pennant or marker the camera would fly through slaps flat on its hinge as you pass. Gates fold flat, away down the hill, the moment you go through (or past) them.

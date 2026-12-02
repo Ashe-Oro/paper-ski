@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, centreX, EDGE, HALF_W } from './course.js';
-import { createSkier, stepSkier, airPoints, trickPoints, PHYS, kmh } from './physics.js';
+import { createSkier, stepSkier, airPoints, trickPoints, grabName, PHYS, GRAB_POINTS, kmh } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
@@ -163,6 +163,35 @@ describe('big air and the spin trick', () => {
       land = out.find((e) => e.type === 'land') || null;
     }
     expect(late).toBe(true); expect(land.popped).toBe(true); expect(land.airTime).toBeGreaterThan(1.5);
+  });
+  it('grabs: hold Up for a mute grab, Down for a tail grab; each counts once a flight and pays on a clean landing', () => {
+    const flyWith = (keys) => {
+      const s = createSkier(p.d - 12, p.x); s.speed = 18; const ev = []; let popped = false, done = false;
+      for (let t = 0; t < 6 && !done; t += DT) {
+        const jump = !popped && s.d >= p.d + p.len - 1.2; if (jump) popped = true;
+        const out = stepSkier(s, { jump, ...(s.airborne ? keys(s) : {}) }, course, DT, {}); ev.push(...out);
+        done = out.some((e) => e.type === 'land' || e.type === 'crash');
+      }
+      return { s, ev, land: ev.find((e) => e.type === 'land'), grabs: ev.filter((e) => e.type === 'grab') };
+    };
+    const mute = flyWith(() => ({ tuck: true })), tail = flyWith(() => ({ brake: true })), none = flyWith(() => ({}));
+    expect(mute.grabs.map((e) => e.kind)).toEqual(['mute']); expect(tail.grabs.map((e) => e.kind)).toEqual(['tail']); expect(none.grabs).toEqual([]);
+    expect(mute.land.grabs).toBe(1); expect(none.land.grabs).toBe(0);
+    // both in one flight, with a spin: Up for half a second, then Down
+    const both = flyWith((s) => ({ steer: 1, tuck: s.airTime < 0.5, brake: s.airTime >= 0.5 && s.airTime < 1.0 }));
+    expect(both.grabs.map((e) => e.kind)).toEqual(['mute', 'tail']); expect(both.land.grabs).toBe(2); expect(both.land.spins).toBeGreaterThanOrEqual(1);
+    // a tap is not a grab; letting go and grabbing again does not count twice
+    const tap = flyWith((s) => ({ tuck: s.airTime > 0.2 && s.airTime < 0.2 + PHYS.grabHold * 0.6 })); expect(tap.grabs).toEqual([]);
+    const twice = flyWith((s) => ({ tuck: s.airTime < 0.5 || (s.airTime > 0.7 && s.airTime < 1.2) })); expect(twice.land.grabs).toBe(1);
+    // the skier lets go before touchdown, and it is all reset on the snow
+    expect(mute.s.grab).toBe(''); expect(mute.s.grabs).toBe(0);
+    expect(airPoints(1.8, true, true, 0, 1) - airPoints(1.8, true, true, 0, 0)).toBe(GRAB_POINTS);
+    expect(grabName('mute')).toBe('MUTE GRAB!'); expect(grabName('tail')).toBe('TAIL GRAB!');
+  });
+  it('a flat hop has no grab: Up and Down are still tuck and brake there', () => {
+    const s = createSkier(30); s.speed = 14;
+    const ev = run(s, { jump: true, tuck: true }, 1.5, {});
+    expect(ev.some((e) => e.type === 'grab')).toBe(false);
   });
   it('trick points grow with every extra turn', () => {
     expect(trickPoints(0)).toBe(0); expect(trickPoints(1)).toBe(250); expect(trickPoints(2)).toBe(750); expect(trickPoints(3)).toBe(1500);

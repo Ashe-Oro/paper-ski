@@ -7,7 +7,7 @@ import { createGame } from './game/game.js';
 const EVENTS = [
   { type: 'count', n: 2 }, { type: 'go' },
   { type: 'gate', passed: true, smash: false }, { type: 'gate', passed: true, smash: true }, { type: 'gate', passed: false },
-  { type: 'nearmiss' }, { type: 'combo', mult: 2 }, { type: 'turbo' },
+  { type: 'nearmiss' }, { type: 'combo', mult: 2 }, { type: 'turbo' }, { type: 'turbofull' }, { type: 'grab', kind: 'mute' },
   { type: 'jump', ramp: false }, { type: 'jump', ramp: true }, { type: 'spin', n: 1 }, { type: 'land', airTime: 1.2 },
   { type: 'edge', dir: 1 }, { type: 'crash' }, { type: 'recover' }, { type: 'finish' },
 ];

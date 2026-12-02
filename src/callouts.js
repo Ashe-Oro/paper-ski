@@ -10,6 +10,7 @@ export const HERO = {
   near: { face: '#ffc93c', ink: '#3b2414', under: '#c8362c', edge: '#fff3c4', pri: 3 },    // NEAR MISS!
   air: { face: '#fff8e6', ink: '#b3201a', under: '#c8362c', edge: '#ffd9a8', pri: 5 },     // BIG AIR!
   spin: { face: '#274f9e', ink: '#fff8e6', under: '#ffd23f', edge: '#10224f', pri: 4 },    // 360! 720!
+  grab: { face: '#7a3a9e', ink: '#fff8e6', under: '#ffd23f', edge: '#34124a', pri: 4 },    // MUTE GRAB! TAIL GRAB!
   turbo: { face: '#ee7a2b', ink: '#33160a', under: '#ffd23f', edge: '#ffc48a', pri: 6 },   // TURBO!
   combo: { face: '#274f9e', ink: '#ffe14a', under: '#fff8e6', edge: '#10224f', pri: 2 },   // COMBO x3
   crash: { face: '#ffd23f', ink: '#8f1710', under: '#c8362c', edge: '#fff3c4', pri: 9 },   // CRASH! WIPEOUT!
@@ -44,12 +45,17 @@ export function calloutFor(e) {
     if (!e.passed) out.hero = { kind: 'miss', text: 'MISSED!', sub: `+${e.penalty}s` };
     else if (e.smash) { out.hero = { kind: 'smash', text: 'GATE SMASH!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} SMASH` }); }
     else out.chips.push({ kind: e.gate.color, text: `+${fmt(e.points)} GATE` });
-  } else if (e.type === 'nearmiss') { out.hero = { kind: 'near', text: 'NEAR MISS!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} NEAR MISS` }); }
-  else if (e.type === 'combo') { out.chips.push({ kind: 'combo', text: `COMBO x${e.mult}` }); if (e.mult >= 3) out.hero = { kind: 'combo', text: `COMBO x${e.mult}`, sub: '' }; }
-  else if (e.type === 'turbo') out.hero = { kind: 'turbo', text: 'TURBO!', sub: '' };
+  } else if (e.type === 'nearmiss') {
+    // two shaves in a row (the gap between a pair of pines): THREADED!
+    out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
+  } else if (e.type === 'combo') {
+    // said once: the big card from x3 up (the combo tag under the score keeps the count), the strip only for x2
+    if (e.mult >= 3) out.hero = { kind: 'combo', text: `COMBO x${e.mult}`, sub: '' }; else out.chips.push({ kind: 'combo', text: `COMBO x${e.mult}` });
+  } else if (e.type === 'turbo') out.hero = { kind: 'turbo', text: 'TURBO!', sub: '' };
   else if (e.type === 'spin') out.hero = { kind: 'spin', text: `${e.n * 360}!`, sub: '' };
+  else if (e.type === 'grab') out.hero = { kind: 'grab', text: e.kind === 'tail' ? 'TAIL GRAB!' : 'MUTE GRAB!', sub: e.points ? `+${fmt(e.points)}` : '' };
   else if (e.type === 'land') {
-    if (e.big) out.hero = { kind: 'air', text: 'BIG AIR!', sub: e.points > 0 ? `+${fmt(e.points)}${e.spins ? ` · ${e.spins * 360}` : ''}` : '' };
+    if (e.big) out.hero = { kind: 'air', text: 'BIG AIR!', sub: e.points > 0 ? `+${fmt(e.points)}${e.spins ? ` · ${e.spins * 360}` : ''}${e.grabs ? ` · ${e.grabs > 1 ? `${e.grabs} GRABS` : 'GRAB'}` : ''}` : '' };
     if (e.points > 0) out.chips.push({ kind: 'air', text: `+${fmt(e.points)} AIR${e.mult > 1 ? ` x${e.mult}` : ''}` });
   } else if (e.type === 'crash') {
     out.hero = { kind: 'crash', text: e.wipeout ? 'WIPEOUT!' : 'CRASH!', sub: 'COMBO LOST' };

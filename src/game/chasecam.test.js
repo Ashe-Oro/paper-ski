@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createChaseCam, stepChaseCam, nudgeChaseCam, camReport, CAM } from './chasecam.js';
+import { createChaseCam, stepChaseCam, landChaseCam, nudgeChaseCam, camReport, CAM } from './chasecam.js';
 
 const DT = 1 / 60;
 const run = (c, skier, seconds) => { let max = 0; for (let t = 0; t < seconds; t += DT) { stepChaseCam(c, skier, DT); max = Math.max(max, Math.abs(c.lateral)); } return max; };
@@ -27,16 +27,51 @@ describe('chase camera', () => {
     run(c, { speed: 16, heading: 0, air: 0 }, 1.5);
     expect(Math.abs(c.lateral)).toBeLessThan(0.15); expect(Math.abs(c.roll)).toBeLessThan(0.01);
   });
-  it('rises with the skier in the air (most of the way) and stays above and behind them', () => {
-    const c = createChaseCam(); run(c, { speed: 15, heading: 0, air: 0 }, 1);
-    const h0 = c.rise; run(c, { speed: 15, heading: 0, air: 3 }, 0.8);
-    expect(c.rise).toBeGreaterThan(h0 + 1.8); expect(c.rise).toBeLessThan(3);
-    expect(camReport(c).height).toBeGreaterThanOrEqual(0.8);
-    expect(c.look).toBeGreaterThan(1.5); expect(c.look).toBeLessThan(3);   // the look target follows too: the skier stays mid-frame
-    run(c, { speed: 15, heading: 0, air: 9 }, 0.8);
-    const r = camReport(c);
-    expect(r.height).toBeGreaterThanOrEqual(1.5); expect(r.height).toBeLessThanOrEqual(12);
-    expect(r.behind).toBeGreaterThanOrEqual(3); expect(r.behind).toBeLessThanOrEqual(25);
+  it('climbs a ramp with the skier on the snow, the same view from higher up', () => {
+    const c = createChaseCam(); run(c, { speed: 15, heading: 0, air: 0, ground: 0 }, 1);
+    run(c, { speed: 15, heading: 0, air: 0, ground: 3.3 }, 0.8);
+    expect(c.rise).toBeGreaterThan(2.4); expect(c.rise).toBeLessThan(3.3);
+    expect(c.look).toBeCloseTo(c.rise, 6);                          // no tip-up on the snow: the look target moved with the lens
+    expect(camReport(c).height).toBeGreaterThanOrEqual(CAM.airClear);
+  });
+  it('big air: the height hangs back at the launch, then follows from just above the skis and tips up about 5 degrees', () => {
+    const c = createChaseCam(); run(c, { speed: 20, heading: 0, air: 0, ground: 3.3 }, 1);
+    const rise0 = c.rise, lip = camReport(c).height, behind0 = c.behind;
+    // the launch: 11 m/s up off a 3.3 m lip
+    let vy = 11, air = 3.3, t = 0, atHold = null, apex = null, lowest = 99, highest = 0;
+    while (air > 0 && t < 4) {
+      vy -= 13 * DT; air = Math.max(0, air + vy * DT); t += DT; stepChaseCam(c, { speed: 22, heading: 0, air, ground: 0 }, DT);
+      const r = camReport(c); lowest = Math.min(lowest, r.height); if (air > 1.5) highest = Math.max(highest, r.height);
+      if (vy < 0 && air > 1.5) expect(r.height).toBeLessThanOrEqual(CAM.airTop + 0.7);   // coming down: never far above the skis (they stay clear of the gauge)
+      if (atHold == null && t >= 0.2) atHold = { rise: c.rise, height: r.height };
+      if (apex == null && vy <= 0) apex = { rise: c.rise, height: r.height, look: c.look, airK: c.airK, air, behind: c.behind };
+    }
+    expect(atHold.rise).toBeLessThan(rise0 + 0.6);                  // 0.2 s in: the lens has barely moved while the skier climbed 2 m
+    expect(atHold.height).toBeLessThan(lip - 1.2);
+    expect(apex.air).toBeGreaterThan(6);
+    expect(apex.height).toBeGreaterThanOrEqual(CAM.airClear - 1e-6); expect(apex.height).toBeLessThan(CAM.airClear + 0.5);   // right behind the skis at the top
+    expect(highest).toBeLessThanOrEqual(CAM.height + 0.6);
+    expect(apex.airK).toBeGreaterThan(0.9);
+    // the tip-up as main.js builds the view: the lens is CAM.height up, the look target 1.45 m up and lookAhead down a 0.22 slope
+    const drop = CAM.height + CAM.lookAhead * 0.22 - 1.45, deg = (y, x) => Math.atan2(y, x) * 180 / Math.PI;
+    const pitch = deg(apex.look - apex.rise - drop, apex.behind + CAM.lookAhead) - deg(-drop, behind0 + CAM.lookAhead);
+    expect(pitch).toBeGreaterThanOrEqual(4); expect(pitch).toBeLessThanOrEqual(6.5);
+    expect(lowest).toBeGreaterThanOrEqual(0.8);                     // the contract, at every step of the flight
+    // back on the snow it levels out again
+    run(c, { speed: 22, heading: 0, air: 0, ground: 0 }, 1.5);
+    expect(c.rise).toBeLessThan(0.1); expect(c.airK).toBeLessThan(0.02); expect(Math.abs(c.look)).toBeLessThan(0.1);
+  });
+  it('a landing knocks the camera down for a tenth of a second and it springs back; a bigger slam dips further', () => {
+    const dipOf = (power) => {
+      const c = createChaseCam(); run(c, { speed: 20, heading: 0, air: 0 }, 1); landChaseCam(c, power);
+      let low = 0, lowAt = 0;
+      for (let t = 0; t < 1.2; t += DT) { stepChaseCam(c, { speed: 20, heading: 0, air: 0 }, DT); if (c.dip < low) { low = c.dip; lowAt = t; } expect(camReport(c).height).toBeGreaterThanOrEqual(0.8); }
+      return { low, lowAt, end: c.dip };
+    };
+    const hop = dipOf(0.5), slam = dipOf(1.5);
+    expect(slam.low).toBeLessThan(-0.25); expect(slam.low).toBeGreaterThanOrEqual(-CAM.dipMax);
+    expect(slam.lowAt).toBeGreaterThan(0.04); expect(slam.lowAt).toBeLessThan(0.16);
+    expect(hop.low).toBeGreaterThan(slam.low + 0.1); expect(Math.abs(slam.end)).toBeLessThan(0.02);
   });
   it('keeps the contract through a whole big jump (behind 3-25, height 0.8-12)', () => {
     const c = createChaseCam(); run(c, { speed: 20, heading: 0, air: 0 }, 1);

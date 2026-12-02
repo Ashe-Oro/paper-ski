@@ -12,8 +12,77 @@ const UP = new THREE.Vector3(0, 1, 0);
 export const SCALE = 1.3;   // a chunky toy hero: reads at chase distance
 const lerp = (a, b, t) => a + (b - a) * t;
 
-export function buildSkier({ scene, paper }) {
+/**
+ * The skier's printed cards, drawn in code. Every one is a small canvas with the paper sheet multiplied over it.
+ * sweater: wraps the four panels of the torso (side, front, side, back): a knitted yoke, snowflake band and hem, and
+ * a race bib with the run's number on the chest and on the back (the back is what the chase camera sees).
+ * sleeve / leg / ski: one panel each (it repeats on every face of the folded box): score lines where the card folds
+ * at the elbow and knee, a pale lip down both cut edges, cuffs, a side stripe.
+ */
+function skierPrints(paper, bib = '1') {
+  const sheetOver = (g, w, h) => { try { g.globalCompositeOperation = 'multiply'; g.fillStyle = g.createPattern(paper.sheet, 'repeat'); g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over'; } catch { /* plain inks */ } };
+  const tex = (w, h, draw) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); draw(g, w, h); sheetOver(g, w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+  };
+  const crease = (g, y, w, k = 1) => { g.fillStyle = `rgba(14,20,60,${0.34 * k})`; g.fillRect(0, y, w, 3); g.fillStyle = `rgba(255,255,255,${0.3 * k})`; g.fillRect(0, y + 3, w, 2); };
+  const lips = (g, w, h, k = 1) => { g.fillStyle = `rgba(255,255,255,${0.26 * k})`; g.fillRect(0, 0, 4, h); g.fillStyle = `rgba(14,20,60,${0.26 * k})`; g.fillRect(w - 4, 0, 4, h); };
+  const zig = (g, y, w, amp, step, ink, lw) => { g.strokeStyle = ink; g.lineWidth = lw; g.lineJoin = 'miter'; g.beginPath(); for (let x = 0, i = 0; x <= w + step; x += step, i++) g[i ? 'lineTo' : 'moveTo'](x, y + (i % 2 ? -amp : amp)); g.stroke(); };
+  const flake = (g, cx, cy, r, ink) => { g.strokeStyle = ink; g.lineWidth = r * 0.3; g.lineCap = 'butt'; for (let k = 0; k < 3; k++) { const a = (k * Math.PI) / 3; g.beginPath(); g.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r); g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); g.stroke(); } g.fillStyle = ink; g.fillRect(cx - r * 0.24, cy - r * 0.24, r * 0.48, r * 0.48); };
+  const CREAM = '#f6ecd2', RED = '#d6453a', NAVY = '#233a80', BLUE = '#3f6fc4';
+  const sweater = tex(512, 256, (g, W, H) => {
+    g.fillStyle = BLUE; g.fillRect(0, 0, W, H);
+    // the yoke: navy with a cream zigzag and a row of red diamonds
+    g.fillStyle = NAVY; g.fillRect(0, 0, W, 58);
+    zig(g, 46, W, 7, 16, CREAM, 5);
+    g.fillStyle = RED; for (let x = 8; x < W; x += 32) { g.beginPath(); g.moveTo(x, 20); g.lineTo(x + 9, 9); g.lineTo(x + 18, 20); g.lineTo(x + 9, 31); g.fill(); }
+    g.fillStyle = CREAM; g.fillRect(0, 58, W, 5);
+    // the snowflake band
+    for (let x = 16; x < W; x += 32) flake(g, x, 92, 11, CREAM);
+    g.fillStyle = RED; g.fillRect(0, 114, W, 6); g.fillStyle = CREAM; g.fillRect(0, 124, W, 3);
+    // the hem: navy rib with cream ticks
+    g.fillStyle = NAVY; g.fillRect(0, 206, W, 50); zig(g, 222, W, 6, 16, CREAM, 4);
+    g.fillStyle = CREAM; for (let x = 4; x < W; x += 16) g.fillRect(x, 238, 6, 14);
+    // the fold across the middle of the torso, and the lip down each of the four corners
+    crease(g, 150, W, 0.8);
+    for (let k = 0; k < 4; k++) { g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(k * 128, 0, 4, H); g.fillStyle = 'rgba(14,20,60,0.24)'; g.fillRect(k * 128 + 124, 0, 4, H); }
+    // the race bib, front (panel 2) and back (panel 4): a cream card pinned on, red band, the number
+    for (const x0 of [128, 384]) {
+      g.fillStyle = 'rgba(14,20,60,0.35)'; g.fillRect(x0 + 17, 70, 100, 124);
+      g.fillStyle = CREAM; g.fillRect(x0 + 13, 64, 102, 126);
+      g.fillStyle = RED; g.fillRect(x0 + 13, 64, 102, 20); g.fillRect(x0 + 13, 180, 102, 10);
+      g.fillStyle = CREAM; g.font = '900 13px "Arial Black", Impact, "DejaVu Sans", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('PAPER SKI', x0 + 64, 75);
+      g.fillStyle = '#2b2740'; g.font = `900 ${bib.length > 1 ? 74 : 92}px "Arial Black", Impact, "DejaVu Sans", sans-serif`; g.fillText(bib, x0 + 64, 136);
+      g.fillStyle = '#b98d54'; for (const [px, py] of [[20, 70], [108, 70], [20, 184], [108, 184]]) { g.beginPath(); g.arc(x0 + px, py, 3.2, 0, 7); g.fill(); }   // the pins
+    }
+  });
+  const sleeve = tex(64, 128, (g, W, H) => {
+    g.fillStyle = BLUE; g.fillRect(0, 0, W, H);
+    g.fillStyle = NAVY; g.fillRect(0, 0, W, 30); g.fillStyle = CREAM; g.fillRect(0, 30, W, 5); zig(g, 16, W, 5, 16, CREAM, 4);   // the cuff (the hand end)
+    g.fillStyle = RED; g.fillRect(0, 44, W, 6);
+    crease(g, 78, W); lips(g, W, H);
+  });
+  const leg = tex(64, 128, (g, W, H) => {
+    g.fillStyle = '#2e3f73'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#4a61a8'; g.fillRect(26, 0, 12, H);                                     // a pale stripe down the leg
+    crease(g, 44, W); crease(g, 88, W, 0.7); lips(g, W, H);
+    g.fillStyle = RED; g.fillRect(0, H - 16, W, 16); g.fillStyle = CREAM; g.fillRect(0, H - 20, W, 4);   // the cuff over the boot
+  });
+  const ski = tex(32, 256, (g, W, H) => {
+    g.fillStyle = RED; g.fillRect(0, 0, W, H);
+    g.fillStyle = CREAM; g.fillRect(0, 14, W, 12); g.fillRect(0, 34, W, 5); g.fillRect(0, H - 30, W, 12);
+    g.fillStyle = '#8f1f18'; g.fillRect(13, 46, 6, H - 84);
+    g.fillStyle = CREAM; for (let y = 70; y < H - 60; y += 44) { g.beginPath(); g.moveTo(4, y + 14); g.lineTo(16, y); g.lineTo(28, y + 14); g.lineTo(28, y + 22); g.lineTo(16, y + 8); g.lineTo(4, y + 22); g.fill(); }
+    lips(g, W, H, 0.8);
+  });
+  return { sweater, sleeve, leg, ski };
+}
+
+export function buildSkier({ scene, paper, bib = '1' }) {
   const mat = (color, flat = true) => { const m = paperMaterial({ color, map: paper.map, normalMap: paper.normalMap, normalScale: 0.6 }); m.flatShading = flat; return m; };
+  const prints = skierPrints(paper, String(bib));
+  /** A printed card: the print is the colour (white stock under it), the sheet's tooth is the relief. */
+  const printed = (map, flat = true) => { const m = paperMaterial({ color: '#ffffff', map, normalMap: paper.normalMap, normalScale: 0.6 }); m.flatShading = flat; return m; };
   const root = new THREE.Group(), tumble = new THREE.Group(), lean = new THREE.Group();
   root.add(tumble); tumble.add(lean); scene.add(root); root.scale.setScalar(SCALE); root.userData.noOcclude = true;
   const add = (geo, m, parent = lean) => { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh); return mesh; };
@@ -22,23 +91,31 @@ export function buildSkier({ scene, paper }) {
   /** Stretch a unit segment (y from 0 to 1) from a to b. */
   const seg = (mesh, a, b) => { _d.subVectors(b, a); const L = _d.length(); mesh.position.copy(a); mesh.quaternion.setFromUnitVectors(UP, _d.divideScalar(L || 1)); mesh.scale.y = L; };
 
-  // skis: thin red card with a folded-up tip
+  // skis: thin red card with a folded-up tip, printed with cream bands and chevrons
+  const skiMat = printed(prints.ski), tipMat = mat('#f6ecd2');
   const skis = [-1, 1].map((s) => {
     const g = new THREE.Group(); lean.add(g);
-    const blade = add(new THREE.BoxGeometry(0.115, 0.03, 1.55), mat(C.ski), g); blade.position.set(0, 0.015, -0.08);
-    const tip = add(new THREE.BoxGeometry(0.115, 0.03, 0.26), blade.material, g); tip.position.set(0, 0.06, -0.96); tip.rotation.x = 0.42;
+    const blade = add(new THREE.BoxGeometry(0.125, 0.03, 1.55), skiMat, g); blade.position.set(0, 0.015, -0.08);
+    const tip = add(new THREE.BoxGeometry(0.125, 0.03, 0.26), tipMat, g); tip.position.set(0, 0.06, -0.96); tip.rotation.x = 0.42;
     const boot = add(new THREE.BoxGeometry(0.13, 0.14, 0.3), mat(C.boot), g); boot.position.set(0, 0.1, 0.02);
     g.position.x = s * 0.17;
     return g;
   });
-  const pants = mat(C.pants), jacket = mat(C.jacket);
+  const pants = printed(prints.leg), jacket = printed(prints.sweater), sleeves = printed(prints.sleeve);
   const shins = [0, 1].map(() => add(unitBox(0.19, 0.2), pants)), thighs = [0, 1].map(() => add(unitBox(0.22, 0.24), pants));
   const torsoGeo = new THREE.CylinderGeometry(0.27, 0.2, 1, 4, 1); torsoGeo.rotateY(Math.PI / 4); torsoGeo.scale(1.38, 1, 0.9); torsoGeo.translate(0, 0.5, 0);
   const torso = add(torsoGeo, jacket);
   const head = add(new THREE.IcosahedronGeometry(0.235, 0), mat(C.helmet));
-  const goggles = add(new THREE.BoxGeometry(0.26, 0.09, 0.1), mat(C.goggles), head); goggles.position.set(0, 0.02, -0.16);
+  // goggles: a dark frame with an amber lens card on the face, and the strap round the back of the helmet (a folded
+  // band with a red tab: the part the chase camera sees), plus a red paper crest over the top
+  const goggles = add(new THREE.BoxGeometry(0.33, 0.14, 0.1), mat(C.goggles), head); goggles.position.set(0, 0.02, -0.165);
+  const lens = add(new THREE.BoxGeometry(0.27, 0.09, 0.02), mat('#f29a2e'), head); lens.position.set(0, 0.02, -0.222);
+  const glint = add(new THREE.BoxGeometry(0.07, 0.03, 0.005), mat('#fff3c4'), head); glint.position.set(-0.07, 0.04, -0.235);
+  const strap = add(new THREE.CylinderGeometry(0.232, 0.24, 0.085, 8, 1, true), (() => { const m = mat(C.goggles); m.side = THREE.DoubleSide; return m; })(), head); strap.position.set(0, 0.02, 0);
+  const strapTab = add(new THREE.BoxGeometry(0.12, 0.1, 0.02), mat(C.scarf), head); strapTab.position.set(0, 0.02, 0.238);
+  const crest = add(new THREE.BoxGeometry(0.075, 0.035, 0.36), mat(C.scarf), head); crest.position.set(0, 0.215, 0.01);
   const collar = add(new THREE.CylinderGeometry(0.15, 0.17, 0.11, 6), mat(C.scarf));
-  const arms = [0, 1].map(() => add(unitBox(0.155, 0.155), jacket));
+  const arms = [0, 1].map(() => add(unitBox(0.165, 0.165), sleeves));
   const mitts = [0, 1].map(() => add(new THREE.BoxGeometry(0.17, 0.17, 0.17), mat(C.mitt)));
   const poleMat = mat(C.pole, false);
   const poles = [0, 1].map(() => add(unitBox(0.035, 0.035), poleMat));
@@ -145,6 +222,10 @@ export function buildSkier({ scene, paper }) {
   // the landing shockwave: a ring of paper shards hinged on the snow that flips up outward and slaps back down
   const RING = 22, rings = [];
   {
+    const DASH = 14, dashGeo = new THREE.BufferGeometry();
+    // one arc piece, flat (x across the arc, z outward): a fat trapezoid with a cut corner
+    dashGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.42, 0, -1, -0.5, 0, 0, 0.42, 0, -1, -0.36, 0, -1], 3)); dashGeo.computeVertexNormals();
+    const dashMats = ['#7f8fe6', '#aab6f4'].map((c) => { const m = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }); m.polygonOffset = true; m.polygonOffsetFactor = -4; m.polygonOffsetUnits = -4; return m; });
     const sh = new THREE.Shape([new THREE.Vector2(-0.34, 0), new THREE.Vector2(0.34, 0), new THREE.Vector2(0.1, 1.15), new THREE.Vector2(-0.14, 0.7)]);
     const geo = new THREE.ShapeGeometry(sh), fronts = [new THREE.MeshBasicMaterial({ color: '#ffffff' }), new THREE.MeshBasicMaterial({ color: '#e9ecfb' }), new THREE.MeshBasicMaterial({ color: '#f6efe0' })], back = new THREE.MeshBasicMaterial({ color: '#b7bfee', side: THREE.BackSide });
     for (let k = 0; k < 4; k++) {
@@ -155,21 +236,42 @@ export function buildSkier({ scene, paper }) {
         const m = new THREE.Mesh(geo, fronts[i % 3]), m2 = new THREE.Mesh(geo, back); m.castShadow = true; m.scale.setScalar(0.7 + (i % 3) * 0.2); m2.scale.copy(m.scale);
         pivot.add(m, m2); yawG.add(pivot); g.add(yawG); parts.push({ yawG, pivot, i });
       }
-      rings.push({ g, parts, t: 9, power: 1, live: false });
+      // the ground ring: bold arcs of lilac and blue card lying flat on the snow that race outward and are gone (two
+      // bands, the outer one darker; each arc is its own piece laid on the slope under it)
+      const dashes = [];
+      for (let i = 0; i < DASH; i++) for (const band of [0, 1]) {
+        const m = new THREE.Mesh(dashGeo, dashMats[band]); m.userData.noOcclude = true; m.visible = false; scene.add(m);
+        dashes.push({ m, a: (i / DASH) * Math.PI * 2 + band * 0.11, band, i });
+      }
+      rings.push({ g, parts, dashes, t: 9, power: 1, live: false });
     }
   }
   let ringI = 0;
   /** A landing: pos on the snow, power 0.5 (a hop) .. 2.5 (a huge slam); delay = seconds before this ring starts. */
   function shock(pos, power = 1, delay = 0) {
     const r = rings[ringI++ % rings.length]; r.t = -delay; r.power = power; r.g.position.copy(pos); r.g.position.y += 0.05; r.g.visible = delay <= 0; r.live = true; r.g.scale.setScalar(0.8 + Math.min(2.5, power) * 0.2);
+    r.x = pos.x; r.d = -pos.z;
   }
-  function updateRings(dt) {
+  /** How far out the ground ring of a landing reaches (metres): a hop ~3, the biggest slam ~9. The check script reads it. */
+  const ringReach = (power) => 1.6 + Math.min(2.5, power) * 3.0;
+  const _de = new THREE.Euler(0, 0, 0, 'XYZ');   // turned to point outward first, then laid back on the slope
+  function updateRings(dt, groundAt) {
     for (const r of rings) {
-      if (!r.live) continue;
+      if (!r.live) { continue; }
       r.t += dt;
       if (r.t < 0) continue;
       const T = 0.62 + 0.08 * r.power, u = r.t / T;
       r.g.visible = u < 1;
+      // the ground ring: out fast, then each arc narrows to nothing (no fade: it is card)
+      const reach = ringReach(r.power), rr = 0.5 + (1 - Math.exp(-u * 3.4)) * reach / 0.966, thick = (0.55 + 0.3 * r.power) * Math.max(0, 1 - u * u), arc = (2 * Math.PI * rr) / (r.dashes.length / 2) * 0.8;
+      for (const q of r.dashes) {
+        const on = u < 1 && thick > 0.02, rad = rr * (q.band ? 0.8 : 1);
+        q.m.visible = on;
+        if (!on) continue;
+        const x = r.x + Math.sin(q.a) * rad, d = r.d + Math.cos(q.a) * rad;
+        q.m.position.set(x, groundAt(x, d) + 0.07, -d); _de.set(-SLOPE_A, -q.a, 0); q.m.quaternion.setFromEuler(_de);
+        q.m.scale.set(arc * (q.band ? 0.62 : 1), 1, thick * (q.band ? 0.6 : 1));
+      }
       if (u >= 1) { r.live = false; continue; }
       const rad = 0.7 + (1 - Math.exp(-u * 3.2)) * (1.6 + r.power * 2.1), up = Math.sin(Math.PI * Math.min(1, u * 1.08)) ** 0.8 * (0.95 + 0.25 * r.power);
       for (const p of r.parts) {
@@ -179,7 +281,7 @@ export function buildSkier({ scene, paper }) {
     }
   }
 
-  const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0, trick: 0, spin: 0, edge: 0, fan: 0 };
+  const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0, trick: 0, spin: 0, edge: 0, fan: 0, mute: 0, tail: 0 };
   const P = { hip: new THREE.Vector3(), neck: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), k: new THREE.Vector3(), hand: new THREE.Vector3(), tip: new THREE.Vector3() };
   const worldPos = new THREE.Vector3();
   let sprayT = 0;
@@ -196,20 +298,23 @@ export function buildSkier({ scene, paper }) {
     pose.carve += (carve - pose.carve) * k(8);
     // trick air (off a ramp or a popped mogul): knees up, skis crossed; the spin is the player's (hold Left / Right)
     pose.trick += ((s.airborne && s.offRamp && !crashed && s.airTime > 0.06 ? 1 : 0) - pose.trick) * k(s.airborne ? 9 : 16);
+    // grabs: Up = mute (knees up, tips up, the front hand on a ski), Down = tail (arched back, tails up, the back hand on a tail)
+    pose.mute += ((s.airborne && !crashed && s.grab === 'mute' ? 1 : 0) - pose.mute) * k(13);
+    pose.tail += ((s.airborne && !crashed && s.grab === 'tail' ? 1 : 0) - pose.tail) * k(13);
     if (s.airborne && !crashed) pose.spin = s.spinA;
     else { const turn = Math.PI * 2; pose.spin -= Math.round(pose.spin / turn) * turn; pose.spin *= Math.exp(-dt * 16); }
     worldPos.set(s.x, y + s.air, -s.d);
     root.position.copy(worldPos);
     root.rotation.set(-SLOPE_A * (s.airborne ? 0.4 : 1), -s.heading, 0, 'YXZ');
-    tumble.rotation.x = crashed ? -s.spin * 9.5 : 0;
+    tumble.rotation.x = crashed ? -s.spin * 9.5 : 0.16 * pose.mute - 0.42 * pose.tail;
     tumble.rotation.y = -pose.spin;
     tumble.rotation.z = Math.sin(pose.spin) * 0.22 * pose.trick;   // a little off-axis: it reads as a thrown spin, not a turntable
     tumble.position.y = crashed ? 0.55 + Math.abs(Math.sin(s.spin * 9.5)) * 0.25 : 0;
     lean.rotation.z = -s.heading * 0.78 * (s.airborne ? 0.4 : 1) + (idle ? Math.sin(time * 1.4) * 0.015 : 0);
-    const { tuck, brake, air, trick } = pose;
+    const { tuck, brake, air, trick, mute, tail } = pose, grabK = Math.max(mute, tail);
     const breathe = idle ? Math.sin(time * 2.1) * 0.012 : 0;
-    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air - 0.1 * trick + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
-    const pitch = 0.42 + 0.78 * tuck + 0.1 * brake - 0.12 * air + 0.2 * trick;
+    const H = 0.7 - 0.2 * tuck - 0.08 * brake - 0.2 * air - 0.1 * trick - 0.07 * mute + breathe + Math.sin(time * 9) * 0.006 * Math.min(1, s.speed / 12);
+    const pitch = 0.42 + 0.78 * tuck + 0.1 * brake - 0.12 * air + 0.2 * trick + 0.42 * mute - 0.3 * tail;
     P.hip.set(0, H, 0.06 + 0.1 * tuck);
     P.neck.set(0, H + 0.58 * Math.cos(pitch), P.hip.z - 0.58 * Math.sin(pitch));
     seg(torso, P.hip, P.neck); torso.scale.x = 1; torso.scale.z = 1;
@@ -219,10 +324,10 @@ export function buildSkier({ scene, paper }) {
     [-1, 1].forEach((sd, i) => {
       // legs: ankle -> knee -> hip with the knee pushed forward
       // snowplough: tips together; plain air: a little spread; trick air: the skis cross in an X (one over the other)
-      const plow = 0.3 * brake * sd + 0.42 * air * (1 - trick) * sd + 0.6 * trick * sd;
-      const footX = sd * (0.17 + 0.1 * brake - 0.05 * trick), footY = (i ? 0.07 : 0) * air + trick * (i ? 0.2 : 0.11);
-      skis[i].rotation.set(0.12 * air + 0.16 * trick, plow, sd * 0.1 * trick); skis[i].position.set(footX, footY, -0.1 * trick);
-      P.a.set(footX, 0.17 + footY, 0.02 - 0.1 * trick); P.b.set(sd * 0.12, H, P.hip.z);
+      const plow = 0.3 * brake * sd + 0.42 * air * (1 - trick) * sd + 0.6 * trick * sd * (1 - 0.7 * grabK);
+      const footX = sd * (0.17 + 0.1 * brake - 0.05 * trick), footY = (i ? 0.07 : 0) * air + trick * (i ? 0.2 : 0.11) + 0.1 * mute + 0.16 * tail, footZ = -0.1 * trick - 0.12 * mute + 0.2 * tail;
+      skis[i].rotation.set(0.12 * air + 0.16 * trick + 0.3 * mute - 0.62 * tail, plow, sd * 0.1 * trick * (1 - grabK)); skis[i].position.set(footX, footY, footZ);
+      P.a.set(footX, 0.17 + footY, 0.02 + footZ); P.b.set(sd * 0.12, H, P.hip.z);
       const half = P.a.distanceTo(P.b) / 2, bone = 0.44, fwd = Math.sqrt(Math.max(0.0004, bone * bone - half * half));
       P.k.addVectors(P.a, P.b).multiplyScalar(0.5); P.k.z -= fwd; P.k.x += sd * 0.03 - sd * 0.08 * brake;
       seg(shins[i], P.a, P.k); seg(thighs[i], P.k, P.b);
@@ -232,6 +337,15 @@ export function buildSkier({ scene, paper }) {
       P.hand.set(sd * lerp(lerp(lerp(0.5, 0.2, tuck), 0.68, brake), 0.72, air), lerp(lerp(lerp(H + 0.12, H + 0.2, tuck), H + 0.16, brake), H + 0.52, air) + sd * sway,
         lerp(lerp(lerp(-0.3, -0.5, tuck), -0.16, brake), -0.08, air));
       P.tip.set(sd * lerp(lerp(lerp(0.66, 0.3, tuck), 0.9, brake), 1.15, air), lerp(lerp(lerp(0.06, H + 0.26, tuck), 0.06, brake), H - 0.3, air), lerp(lerp(lerp(0.55, 0.85, tuck), 0.3, brake), 0.5, air));
+      // a grab: one mitt goes to its ski (mute: the left hand to the ski in front of the boot; tail: the right hand
+      // back to the tail), the pole swings up out of the way; the other arm flies out for balance
+      const gk = i === 0 ? mute : tail;
+      if (gk > 0.001) {
+        if (i === 0) P.k.set(footX - 0.02, footY + 0.2, footZ - 0.5); else P.k.set(footX + 0.02, footY + 0.44, footZ + 0.62);
+        P.hand.lerp(P.k, gk); P.k.set(P.hand.x + sd * 0.45, P.hand.y + 0.5, P.hand.z + 0.55); P.tip.lerp(P.k, gk);
+      }
+      const free = i === 0 ? tail : mute;
+      if (free > 0.001) { P.hand.x += sd * 0.16 * free; P.hand.y += 0.26 * free; P.tip.y += 0.5 * free; P.tip.x += sd * 0.2 * free; }
       seg(arms[i], sh, P.hand); mitts[i].position.copy(P.hand);
       seg(poles[i], P.hand, P.tip); baskets[i].position.copy(P.tip).lerp(P.hand, 0.08); baskets[i].quaternion.copy(poles[i].quaternion);
       // scarf tails stream behind, flapping faster with speed
@@ -274,17 +388,20 @@ export function buildSkier({ scene, paper }) {
     if (grounded && s.speed > 1.5) {
       if (!trackDown || Math.abs(s.d - lastTrD) > 0.42 || Math.abs(s.x - lastTrX) > 0.3) { lastTrD = s.d; lastTrX = s.x; trackDown = true; trail(s.x, s.d, s.heading, 1 + pose.carve * 1.7 + pose.brake * 1.3, groundAt, s.ground); }
     } else if (trackDown) liftTracks();
-    updateRings(dt);
+    updateRings(dt, groundAt);
     updateBits(dt, groundAt);
   }
   function reset() {
     for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
-    for (const r of rings) { r.g.visible = false; r.live = false; }
+    for (const r of rings) { r.g.visible = false; r.live = false; for (const q of r.dashes) q.m.visible = false; }
     for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true;
-    Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, trick: 0, spin: 0, edge: 0, fan: 0 });
+    Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, trick: 0, spin: 0, edge: 0, fan: 0, mute: 0, tail: 0 });
   }
   /** An edge snap: one extra burst of the fan. */
   function edgeKick() { pose.edge = 1; }
 
-  return { root, update, emit, shock, edgeKick, liftTracks, reset, worldPos, pose };
+  /** Where the top of the helmet and the skis are in the world (the checks measure the skier's place and size in the frame). */
+  const headTop = (out) => { head.updateWorldMatrix(true, false); return out.set(0, 0.24, 0).applyMatrix4(head.matrixWorld); };
+  const feet = (out) => out.copy(worldPos);
+  return { root, update, emit, shock, ringReach, edgeKick, liftTracks, reset, worldPos, pose, headTop, feet };
 }

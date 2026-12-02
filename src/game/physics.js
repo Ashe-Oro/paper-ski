@@ -23,6 +23,7 @@ export const PHYS = {
   softDrag: 0.8,       // per metre off the piste
   crashTime: 1.25, invulnTime: 1.6, recoverSpeed: 5,
   minAir: 0.12,         // a hop shorter than this never counts as air
+  grabHold: 0.3,        // seconds a grab (Up = mute, Down = tail, in trick air) must be held to count
 };
 
 /** What the HUD speedometer reads for a speed in m/s: arcade km/h (a little generous, like every arcade racer). */
@@ -33,7 +34,8 @@ export function createSkier(d = 0, x = centreX(d)) {
   return { x, d, speed: 0, heading: 0, steer: 0, tuck: false, brake: false,
     air: 0, vy: 0, ground: 0, groundVy: 0, airborne: false, airTime: 0, offRamp: false, popped: false,
     crashT: 0, invuln: 0, spin: 0, turboT: 0,
-    spinA: 0, spinV: 0, spins: 0, lipT: 9, edgeSide: 0, edgeT: 9 };
+    spinA: 0, spinV: 0, spins: 0, lipT: 9, edgeSide: 0, edgeT: 9,
+    grab: '', grabT: 0, grabMask: 0, grabs: 0 };
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -41,7 +43,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /**
  * Advance the skier by dt seconds. input: { steer: -1..1, tuck, brake, jump (true on the step the key went down) }.
  * opts: { invincible, coast (after the finish line: no input, snowplow to a stop) }.
- * Returns events: { type: 'jump', ramp } | { type: 'spin', n } | { type: 'land', airTime, ramp, popped, spins } |
+ * In trick air (off a ramp or a popped mogul) Left / Right spin, Up holds a mute grab and Down a tail grab.
+ * Returns events: { type: 'jump', ramp } | { type: 'spin', n } | { type: 'grab', kind, n } | { type: 'land', airTime, ramp, popped, spins, grabs } |
  * { type: 'edge', dir } | { type: 'crash', obstacle | wipeout } | { type: 'recover' }.
  */
 export function stepSkier(s, input, course, dt, opts = {}) {
@@ -100,6 +103,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     const launch = (vy, popped, offRamp, lip) => {
       s.airborne = true; s.popped = popped; s.offRamp = offRamp; s.vy = vy;
       s.air = s.ground - g1 + s.vy * dt; s.airTime = 0; s.spinA = 0; s.spinV = 0; s.spins = 0; s.lipT = lip ? 0 : 9;
+      s.grab = ''; s.grabT = 0; s.grabMask = 0; s.grabs = 0;
       ev.push({ type: 'jump', ramp: offRamp, ...(lip ? { lip: true } : {}) });
     };
     if (jump) {
@@ -120,8 +124,18 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     s.airTime += dt;
     // the trick (ramp and mogul air only): hold Left / Right to spin; let go, or come close to the snow, and the spin
     // runs on to a full turn, hurrying if the landing is near
+    const tLand = (s.vy + Math.sqrt(Math.max(0, s.vy * s.vy + 2 * P.gravity * Math.max(0, s.air)))) / P.gravity;
+    // grabs (trick air only, the same two keys as on the snow): hold Up for a mute grab, Down for a tail grab. Held
+    // for grabHold it counts, once each per flight; the skier lets go by themselves just before touchdown.
+    const grab = !crashed && s.offRamp && tLand > P.spinSnap ? (brake ? 'tail' : tuck ? 'mute' : '') : '';
+    if (grab !== s.grab) { s.grab = grab; s.grabT = 0; }
+    else if (grab) {
+      s.grabT += dt;
+      const bit = grab === 'mute' ? 1 : 2;
+      if (s.grabT >= P.grabHold && !(s.grabMask & bit)) { s.grabMask |= bit; s.grabs++; ev.push({ type: 'grab', kind: grab, n: s.grabs }); }
+    }
     if (!crashed && (s.offRamp || s.spinA !== 0)) {
-      const turn = Math.PI * 2, tLand = (s.vy + Math.sqrt(Math.max(0, s.vy * s.vy + 2 * P.gravity * Math.max(0, s.air)))) / P.gravity;
+      const turn = Math.PI * 2;
       const held = s.offRamp && Math.abs(steerIn) > 0.3 && tLand > P.spinSnap;
       let want = 0;
       if (held) want = Math.sign(steerIn) * P.spinRate * (input.tuck ? P.spinTuck : 1);
@@ -142,9 +156,9 @@ export function stepSkier(s, input, course, dt, opts = {}) {
       const turn = Math.PI * 2, offAxis = Math.abs(s.spinA - Math.round(s.spinA / turn) * turn), spins = Math.abs(Math.round(s.spinA / turn));
       if (s.airTime >= P.minAir) {
         if (offAxis > P.spinSafe && !opts.invincible && !opts.coast && !crashed) wipeout = true;   // came down sideways or backwards
-        else ev.push({ type: 'land', airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins });
+        else ev.push({ type: 'land', airTime: s.airTime, ramp: s.offRamp, popped: s.popped, spins, grabs: s.grabs });
       }
-      s.spinA = 0; s.spinV = 0; s.spins = 0;
+      s.spinA = 0; s.spinV = 0; s.spins = 0; s.grab = ''; s.grabT = 0; s.grabMask = 0; s.grabs = 0;
     }
   }
   s.ground = g1;
@@ -162,12 +176,15 @@ export function stepSkier(s, input, course, dt, opts = {}) {
 }
 
 export const SPIN_POINTS = 250;   // per full turn landed, and each extra turn is worth one more of these
-/** Points for a landing: time in the air, doubled off a ramp or mogul when the player popped it with Space, plus the spins. */
-export function airPoints(airTime, ramp, popped, spins = 0) {
+export const GRAB_POINTS = 200;   // per grab held and landed
+/** Points for a landing: time in the air, doubled off a ramp or mogul when the player popped it with Space, plus the spins and grabs. */
+export function airPoints(airTime, ramp, popped, spins = 0, grabs = 0) {
   if (airTime < 0.45) return 0;
   const base = Math.round(airTime * 10) * 10;
-  return (ramp ? base * (popped ? 2 : 1) + 50 : base) + trickPoints(spins);
+  return (ramp ? base * (popped ? 2 : 1) + 50 : base) + trickPoints(spins) + GRAB_POINTS * grabs;
 }
+/** What the callout card says for a grab. */
+export function grabName(kind) { return kind === 'tail' ? 'TAIL GRAB!' : 'MUTE GRAB!'; }
 /** 360 = 250, 720 = 750, 1080 = 1500: every extra turn pays more than the last. */
 export function trickPoints(spins = 0) { return SPIN_POINTS * spins * (spins + 1) / 2; }
 /** What the callout card says for a number of full turns. */

@@ -22,10 +22,23 @@ export function rng(seed = 1) {
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+/**
+ * The piste's meander: two sine waves (amplitude m, wavelength / 2 pi m, phase). One shape is in use at a time (the
+ * page shows one run); setCourseShape() picks another BEFORE the course is generated. Shape 1 is the default.
+ */
+export const SHAPES = {
+  1: { a1: 6.5, w1: 97, p1: 0, a2: 2.8, w2: 43, p2: 1.3 },      // the classic: a gentle meander
+  2: { a1: 8.6, w1: 131, p1: 2.2, a2: 2.0, w2: 38, p2: 0.4 },   // long sweeping bends
+  3: { a1: 5.2, w1: 73, p1: 4.1, a2: 3.4, w2: 34, p2: 2.3 },    // a tighter wiggle
+};
+let shape = SHAPES[1];
+/** Use a run's meander for everything that follows (centreX, baseY, generateCourse, the physics). Returns the shape. */
+export function setCourseShape(id = 1) { shape = SHAPES[id] || SHAPES[1]; return shape; }
+
 /** The piste's centre line: a gentle meander that starts straight under the start banner. */
 export function centreX(d) {
   const k = smooth(30, 150, d);
-  return k * (6.5 * Math.sin(d / 97) + 2.8 * Math.sin(d / 43 + 1.3));
+  return k * (shape.a1 * Math.sin(d / shape.w1 + shape.p1) + shape.a2 * Math.sin(d / shape.w2 + shape.p2));
 }
 
 /** Height of the bare slope (no ramps or moguls): the fall line, long rollers and banks rising beside the piste. */
@@ -35,12 +48,21 @@ export function baseY(d, x) {
   return -SLOPE * d + 1.3 * Math.sin(d / 61) + 0.5 * Math.sin(d / 23 + 2) + bank;
 }
 
+/** Which gates are followed by a ramp or by a mogul field, per seed (other seeds use the first). */
+export const LAYOUTS = {
+  1: { ramps: [3, 8, 13, 18], moguls: [5, 10, 15, 20] },
+  2: { ramps: [2, 6, 11, 15, 18], moguls: [4, 9, 13] },
+  3: { ramps: [4, 9, 14, 18], moguls: [1, 6, 11, 16] },
+};
+export const SHAVE_GAP = 2.3;       // clear snow between the racing line and a "close shave" pine or rock standing beside it
+
 /**
  * Build a course. Deterministic for a seed.
  * gates:     [{ d, x, half, color: 'red'|'blue', i }]            pass between the two flags (|x - gate.x| <= half)
  * ramps:     [{ d, x, len, w, h }]                               a wedge rising from d to d + len, w wide, lip h high
  * moguls:    [{ d, x, r, h }]                                    round bumps
- * obstacles: [{ d, x, r, kind: 'tree'|'rock', tall, scale, v }]  crash on touch; `tall` = height you would have to clear
+ * obstacles: [{ d, x, r, kind: 'tree'|'rock', tall, scale, v }]  crash on touch; `tall` = height you would have to clear;
+ *            shave: 'near' | 'far' marks the close-shave pairs planted beside the racing line
  * decor:     [{ kind, d, x, ... }]                               scenery that never collides (far trees, chalets, lift)
  * lineX(d):  the racing line: smooth S-curves through every gate and straight over every ramp
  */
@@ -49,7 +71,8 @@ export function generateCourse(seed = 1) {
   const range = (a, b) => a + r() * (b - a);
   const length = COURSE_LENGTH;
   const gates = [], ramps = [], moguls = [], obstacles = [], decor = [], mogulFields = [];
-  const RAMP_AFTER = new Set([3, 8, 13, 18]), MOGULS_AFTER = new Set([5, 10, 15, 20]);
+  const layout = LAYOUTS[seed] || LAYOUTS[1];
+  const RAMP_AFTER = new Set(layout.ramps), MOGULS_AFTER = new Set(layout.moguls);
 
   // gates, with a ramp in the long gap after some of them and mogul fields between others
   let d = 84, side = r() < 0.5 ? -1 : 1, i = 0, afterRamp = null;
@@ -112,6 +135,32 @@ export function generateCourse(seed = 1) {
       obstacles.push(rock
         ? { d: dd, x, r: 1.0, kind: 'rock', tall: 1.0, scale: range(0.85, 1.25), v: Math.floor(r() * 3) }
         : { d: dd, x, r: 0.8, kind: 'tree', tall: 3.2, scale: range(0.55, 0.75), v: Math.floor(r() * 6) });
+    }
+  }
+
+  // close shaves: in every plain gap between two gates a small pine or rock stands just beside the racing line
+  // (SHAVE_GAP of clear snow: stay on the line and it is safe, lean in and it is a NEAR MISS), and a partner a few
+  // metres further out and further on leaves a gap to thread for two in a row. Their own random stream: the rest of
+  // the course is the same with or without them.
+  {
+    const q = rng(seed * 104729 + 71), qr = (a, b) => a + q() * (b - a);
+    const make = (dd, x, rock) => (rock
+      ? { d: dd, x, r: 1.0, kind: 'rock', tall: 1.0, scale: qr(0.9, 1.15), v: Math.floor(q() * 3), shave: 'near' }
+      : { d: dd, x, r: 0.8, kind: 'tree', tall: 3.2, scale: qr(0.6, 0.78), v: Math.floor(q() * 6), shave: 'near' });
+    const fits = (dd, x) => Math.abs(x - centreX(dd)) < HALF_W - 1.2 && !obstacles.some((o) => Math.abs(o.d - dd) < 7 && Math.abs(o.x - x) < 4.5);
+    for (let k = 1; k < gates.length - 1; k++) {                       // (the first two gates are a clean warm-up)
+      const a = gates[k], b = gates[k + 1];
+      if (b.d - a.d > 90) continue;                                    // a ramp and its flight fill this gap
+      const dd = a.d + (b.d - a.d) * qr(0.4, 0.58), rock = q() < 0.35, partnerRock = q() < 0.5, first = q() < 0.5 ? -1 : 1, d2 = dd + qr(3, 5.5), gap = qr(3.0, 3.4);
+      if (inField(dd) || inField(d2) || nearRamp(dd)) continue;
+      for (const sd of [first, -first]) {
+        const near = make(dd, lineX(dd) + sd * ((rock ? 1.0 : 0.8) + SHAVE_GAP), rock);
+        if (!fits(near.d, near.x)) continue;
+        obstacles.push(near);
+        const far = make(d2, near.x + (lineX(d2) - lineX(dd)) + sd * (near.r + (partnerRock ? 1.0 : 0.8) + gap), partnerRock);
+        if (Math.abs(far.x - centreX(far.d)) < HALF_W + 1 && !obstacles.some((o) => o !== near && Math.abs(o.d - far.d) < 5 && Math.abs(o.x - far.x) < 3.5)) { far.shave = 'far'; obstacles.push(far); }
+        break;
+      }
     }
   }
 
@@ -254,7 +303,8 @@ export function hitObstacle(course, d0, d1, x, clear = 0) {
 }
 
 /** An obstacle the skier just shaved past (crossed its line this step within `margin` metres of touching it), or null. */
-export function nearMiss(course, d0, d1, x, clear = 0, margin = 1.5) {
+export const NEAR_MISS = 1.8;        // metres of daylight that still count as a close shave
+export function nearMiss(course, d0, d1, x, clear = 0, margin = NEAR_MISS) {
   for (let c = cellOf(d0 - 2); c <= cellOf(d1 + 2); c++) {
     const cell = course.obstacleCells.get(c);
     if (!cell) continue;

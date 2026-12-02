@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE, POLE_CLEAR } from './course.js';
+import { generateCourse, centreX, baseY, featureHeight, hitObstacle, nearMiss, nextGate, nextRamp, rampAt, rampProfile, RAMP_FOLD, HALF_W, EDGE, GATE_HALF, SLOPE, POLE_CLEAR, SHAVE_GAP, NEAR_MISS } from './course.js';
 
 describe('course generation', () => {
   const c = generateCourse(1);
@@ -50,6 +50,27 @@ describe('course generation', () => {
       expect(k.poles.length).toBeGreaterThan(k.gates.length * 2 + 40);
       for (const kind of ['gate', 'pennant', 'rampflag', 'tower', 'bunting', 'post', 'net']) expect(k.poles.some((p) => p.kind === kind)).toBe(true);
       for (const p of k.poles) expect(Math.abs(p.x - k.lineX(p.d))).toBeGreaterThanOrEqual(POLE_CLEAR);
+    }
+  });
+  it('close shaves: a pine or rock stands just beside the racing line between gates, with a partner to thread', () => {
+    for (const seed of [1, 2, 3]) {
+      const k = generateCourse(seed), near = k.obstacles.filter((o) => o.shave === 'near'), far = k.obstacles.filter((o) => o.shave === 'far');
+      expect(near.length, `seed ${seed}`).toBeGreaterThanOrEqual(8); expect(far.length).toBeGreaterThanOrEqual(5);
+      for (const o of near) {
+        const gap = Math.abs(o.x - k.lineX(o.d)) - o.r;
+        expect(gap).toBeCloseTo(SHAVE_GAP, 6); expect(gap).toBeGreaterThan(NEAR_MISS);             // on the line: safe, and no free shave
+        expect(nearMiss(k, o.d - 0.2, o.d + 0.2, k.lineX(o.d), 0)).toBeNull();
+        const lean = k.lineX(o.d) + Math.sign(o.x - k.lineX(o.d)) * 1.0;                              // lean in a metre: NEAR MISS
+        expect(nearMiss(k, o.d - 0.2, o.d + 0.2, lean, 0)).toBe(o);
+        for (const g of k.gates) expect(Math.abs(o.d - g.d)).toBeGreaterThan(20);                    // never in a gate's approach
+        expect(o.d).toBeGreaterThan(k.gates[1].d);                                                   // the first two gates are a clean warm-up
+      }
+      for (const o of far) {
+        const mate = near.find((n) => Math.abs(n.d - o.d) < 6 && Math.sign(n.x - k.lineX(n.d)) === Math.sign(o.x - k.lineX(o.d)));
+        const clear = Math.abs(o.x - mate.x - (k.lineX(o.d) - k.lineX(mate.d))) - o.r - mate.r;
+        expect(clear).toBeGreaterThanOrEqual(3.0 - 1e-6); expect(clear).toBeLessThanOrEqual(2 * NEAR_MISS);   // room to thread, and both sides count
+        expect(o.d).toBeGreaterThan(mate.d + 2);                                                     // staggered: two shaves, one after the other
+      }
     }
   });
   it('the first stretch is free for the start', () => {
