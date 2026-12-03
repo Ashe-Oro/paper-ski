@@ -40,6 +40,11 @@ try {
     const recordsBefore = await records();
 
     check('game ready on title', (await state()).phase === 'title');
+    check('the build reports version 1.7.0', (await page.evaluate(() => window.__game.version)) === '1.7.0');
+    const hudState = () => page.evaluate(() => window.__game.debug.hud());
+    const titleHud = await hudState();
+    check('the title card owns the screen: no gameplay HUD under it', titleHud.card === 'title' && titleHud.titleShown && !titleHud.gameplayShown, titleHud.card);
+    check('the title card lists Shift turbo, hold R restart and hold Esc menu', /SHIFT\s*turbo\s*HOLD\s*R\s*restart\s*HOLD\s*ESC\s*menu/.test(titleHud.holds), titleHud.holds);
     await shot('title');
     const lens = await page.evaluate(() => window.__game.lens());
     check('full-frame crisp lens', lens.maxBlur === 0 && lens.vignette === 0 && lens.blurPasses === 0, lens);
@@ -50,6 +55,9 @@ try {
       d.freeze(true); d.skipCountdown(); d.teleport(8);
     });
     check('run phase after start', (await state()).phase === 'run');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => done())));
+    const liveHud = await hudState();
+    check('live play shows the gameplay HUD and no title card, from its first frame', liveHud.card === '' && !liveHud.titleShown && liveHud.gameplayShown);
 
     const before = await state();
     const right = await hold('ArrowRight', 0.9);
@@ -87,11 +95,11 @@ try {
     await freezeWhen(page, 's.airborne && s.airTime > 0.04');
     await page.keyboard.press('q');
     await page.keyboard.down('e');
-    await page.keyboard.down('d');
-    await freezeWhen(page, 's.airborne && s.airTime > 0.52');
-    await page.keyboard.up('e'); await page.keyboard.up('d');
+    await freezeWhen(page, 's.airborne && s.airTime > 0.3');
     const air = await state();
-    check('Space pops the ramp, Q flips and E grabs', air.airborne && air.air > 1 && Math.abs(air.flip) > 1 && air.airGrabs > 0, air.grab);
+    await freezeWhen(page, '!s.airborne || s.grabs > 0');
+    await page.keyboard.up('e');
+    check('Space pops the ramp, Q flips and E grabs', air.airborne && air.air > 1 && Math.abs(air.flip) > 1 && air.grab === 'mute', air.grab);
     await shot('jump');
     await freezeWhen(page, '!s.airborne');
     const land = await state();
@@ -105,15 +113,74 @@ try {
     const pass = await state();
     check('ground pass by a box awards no grind', pass.phase === 'run' && pass.grinds === land.grinds && pass.rail === null);
 
-    await mountRail(page, rail);
+    const mounted = await mountRail(page, rail);
     const grind = await state();
-    check('Space mounts the box and opens a grind chain', grind.rail === rail.id && grind.chainPoints > 0 && grind.grind.length > 0, grind.grind);
+    check('Space mounts the box and opens a grind chain', mounted.rail === rail.id && mounted.grind === '50-50' && grind.rail === rail.id && grind.chainPoints > 0, mounted.grind);
+    check('a fresh Right press on the rail switches the stance to a boardslide (active grinding)', grind.grind === 'BOARDSLIDE' && grind.railStance === 1 && grind.railSwitches === 1 && grind.mult >= 2, grind.grind);
     await freezeWhen(page, `s.d >= ${rail.d + rail.len - 3}`);
     const approachEnd = await state();
     await page.keyboard.press('Space');
     await freezeWhen(page, 's.airborne');
     const pop = await state();
     check('timed Space pops off the rail with a burst', pop.rail === null && pop.boost > 0 && pop.speed > approachEnd.speed);
+
+    // ---- v1.7.0 rules, through the real loop -------------------------------------------------------------------
+    // flat Space hops are not combo links
+    await freezeWhen(page, '!s.airborne');
+    await page.evaluate(() => { const d = window.__game.debug; d.teleportTo(60, d.course.lineX(60)); d.game.skier.speed = 14; });
+    let bestMult = 1;
+    for (let hop = 0; hop < 3; hop++) {
+      await page.keyboard.press('Space');
+      await freezeWhen(page, 's.airborne');
+      bestMult = Math.max(bestMult, (await state()).mult);
+      await freezeWhen(page, '!s.airborne');
+      bestMult = Math.max(bestMult, (await state()).mult);
+    }
+    const hopped = await state();
+    check('three flat Space hops leave the multiplier at x1 and no chain open', bestMult === 1 && hopped.combo === 0 && hopped.chainPoints === 0, [bestMult, hopped.combo]);
+
+    // a missed gate names the side
+    const missed = await page.evaluate(() => {
+      const d = window.__game.debug, q = d.nextGate();
+      d.teleportTo(q.d - 14, q.x - q.half - 3); d.game.skier.speed = 16;
+      return d.game.gatesMissed;
+    });
+    await freezeWhen(page, 'g.gatesMissed > ' + missed);
+    await page.waitForFunction(() => /MISSED GATE/.test(window.__game.debug.hud().hero?.text || ''), null, { timeout: 15000 });
+    const missHero = await page.evaluate(() => ({ hero: window.__game.debug.hud().hero, card: document.querySelector('#hero .hero')?.textContent }));
+    check('a gate passed on its left reads MISSED GATE LEFT +2.0s', missHero.hero.text === 'MISSED GATE LEFT' && /MISSED GATE LEFT\s*\+2\.0s/.test(missHero.card), missHero.card);
+
+    // a tree hit is a visible bail: tumble, sprawl, get up; the skier does not ski on through it
+    await page.evaluate(() => {
+      const d = window.__game.debug, c = d.course;
+      const tree = c.obstacles.find(o => o.kind === 'tree' && o.d > 400 && Math.abs(o.x - c.lineX(o.d)) > 4);
+      d.setInvincible(false); d.teleportTo(tree.d - 12, tree.x); d.game.skier.speed = 22;
+    });
+    await freezeWhen(page, 's.crashT > 0 && s.crashT < 1.15');
+    const tumble = await state();
+    const crashHero = (await hudState()).hero;
+    check('a tree hit keeps its cause caption', crashHero && crashHero.text === 'TREE HIT', crashHero);
+    check('the crash is a visible tumble', tumble.phase === 'crashed' && tumble.bail && tumble.bail.stage === 'tumble' && Math.abs(tumble.bail.pitch) > 1.5, tumble.bail);
+    await shot('bail');
+    await freezeWhen(page, 's.crashT > 0 && s.crashT < 0.5');
+    const sprawl = await state();
+    check('then the skier lies sprawled on the snow, stopped', sprawl.bail && sprawl.bail.stage === 'sprawl' && sprawl.kmh <= 8, [sprawl.bail && sprawl.bail.stage, sprawl.kmh]);
+    await freezeWhen(page, 'g.phase === "run"');
+    const upAgain = await state();
+    check('and gets back up to ski on from a crawl', upAgain.phase === 'run' && upAgain.bail === null && upAgain.kmh < 40 && upAgain.crashes === tumble.crashes, upAgain.kmh);
+
+    // the official clock is simulated time
+    const clocked = await state();
+    check('the run clock is the simulated time (plus gate penalties)', Math.abs(clocked.clock - clocked.runTime) < 1e-6 && Math.abs(clocked.time - clocked.clock - clocked.penalty) < 1e-6, [clocked.clock, clocked.runTime, clocked.penalty]);
+    const stall = await page.evaluate(() => new Promise(done => {
+      const g = window.__game; g.debug.freeze(false);
+      requestAnimationFrame(() => {
+        const c0 = g.state().clock, t0 = performance.now();
+        while (performance.now() - t0 < 1500) { /* a hung main thread: 1.5 s on the wall with no frame */ }
+        requestAnimationFrame(() => requestAnimationFrame(() => { g.debug.freeze(true); done({ wall: (performance.now() - t0) / 1000, clock: g.state().clock - c0 }); }));
+      });
+    }));
+    check('a 1.5 s stalled frame adds at most capped frames to the race clock, never the wall time', stall.wall >= 1.5 && stall.clock <= stall.wall - 1.0, stall);
 
     const cp = await page.evaluate(() => {
       const d = window.__game.debug, cp = d.course.checkpoints[0];
@@ -227,8 +294,12 @@ try {
     await advance(0.05);
     const fresh = await state();
     check('fresh Space and Shift after resume jump and spend turbo', fresh.airborne && fresh.turboActive && fresh.turbos === 1);
-    for (const key of ['r', 'Escape', 'Backspace']) await page.keyboard.press(key);
+    const toasts = [];
+    for (const key of ['r', 'Escape', 'Backspace']) { await page.keyboard.press(key); toasts.push((await hudState()).toast); }
     check('short R, Escape and Backspace presses leave the race running', (await state()).phase === 'run');
+    check('a short tap toasts the hold hint', toasts[0] === 'Hold R to restart' && toasts[1] === 'Hold Esc for menu' && toasts[2] === 'Hold Esc for menu', toasts);
+    const toastLayout = await page.evaluate(() => window.__game.debug.layout());
+    check('the hint toast fits in the HUD', toastLayout.some(piece => piece.name === 'toast') && layoutProblems(toastLayout, 1280, 720).length === 0, layoutProblems(toastLayout, 1280, 720));
     await page.keyboard.down('r');
     await page.waitForFunction(() => window.__game.state().phase === 'countdown', null, { timeout: 10000 });
     await page.keyboard.up('r');

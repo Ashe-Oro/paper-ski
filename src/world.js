@@ -20,6 +20,7 @@ import { THEMES } from './themes.js';
 import { imageOf, detailOf, tilePrint } from './art.js';
 import { buildParkFeatures } from './park-features.js';
 import { baseY, centreX, SLOPE, HALF_W, FINISH_HALF, NET_FOLD, GATE_HALF, GATE_POLE, rng, cellOf, rampProfile, RAMP_FOLD } from './game/course.js';
+import { kickerChevrons, chevronArms, parkFlagSpots } from './game/park-marks.js';
 
 export const COL = {
   snow: '#f3f1ea', snowShade: '#e3e6f3', shadow: '#96a0e0', sky: '#5d9bd6', ink: '#33304a', cream: '#efe3c8',
@@ -603,6 +604,19 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       // the stencil: a dash of blue paint between this chevron and the next, one corner cut
       if (spots[i + 1] && spots[i + 1].d - sp.d < 3.7) drape([at(-0.3, 1.55), at(0.3, 1.55), at(0.3, 3.0), at(0.12, 3.2), at(-0.3, 3.2)], paint, 0.04);
     });
+    // the way in to every kicker: three fat red chevrons. Each is cut to the snow's own facets like the rest of the
+    // prints, so it lies flush on the surface and takes its normal, on the flat and on a banked side line alike (v1.6
+    // laid rigid cards on the base slope: beside the park's bank kickers they floated at an angle). A cream rim under
+    // the red and a lilac sliver of shade keep it reading as a piece of cut card, not paint.
+    {
+      const red = tone(COL.red, 1.04), lit = tone('#e4584c', 1.06), rim = tone('#f6ecd2'), shade = tone(P2.mix('#ffffff', theme.shadow, 0.7), 1.0);
+      for (const mark of kickerChevrons(course)) {
+        for (const quad of chevronArms({ ...mark, x: mark.x + 0.09, d: mark.d + 0.11 }, 0.07)) drape(quad, shade, 0.024);
+        for (const quad of chevronArms(mark, 0.07)) drape(quad, rim, 0.036);
+        const [left, right] = chevronArms(mark);
+        drape(left, lit, 0.048); drape(right, red, 0.048);
+      }
+    }
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); lg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); lg.computeVertexNormals();
     const mat = paperMaterial({ color: '#ffffff', map: paper.map, vertexColors: true });
     mat.polygonOffset = true; mat.polygonOffsetFactor = -3; mat.polygonOffsetUnits = -3;
@@ -667,8 +681,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     lip.position.z = -L; lip.rotation.y = Math.PI; g.add(lip);
     return g;
   }
-  // the way in: three red chevrons of card lying on the snow
-  const cw = 2.4, arrow = card([[-cw, 0], [0, 1.25], [cw, 0], [cw, 0.8], [0, 2.05], [-cw, 0.8]], (P) => { P.fill(COL.red); P.felt(0.3); P.draw((gg) => { gg.fillStyle = 'rgba(255,240,220,0.16)'; gg.beginPath(); gg.moveTo(-cw, 0); gg.lineTo(0, 1.25); gg.lineTo(0, 2.05); gg.lineTo(-cw, 0.8); gg.fill(); }); }, { pxPerUnit: 40, contact: null, folds: [], seed: 66, thickness: 0.05 });
+  // (the three red chevrons on the way in are printed with the snow prints above: flush on the folded surface)
   for (const p of course.ramps.filter((p) => p.kind === 'kicker')) {
     if (!kickerStock.has(p.w)) kickerStock.set(p.w, kickerParts(p));
     const g = kickerStock.get(p.w).clone(true);
@@ -677,11 +690,6 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     g.matrix.set(1, 0, 0, p.x, 0, 1, slope, y0, 0, 0, 1, -p.d, 0, 0, 0, 1);
     g.matrixAutoUpdate = false;
     scene.add(g); stretches.push({ im: g, d0: p.d, d1: p.d + p.len });
-    for (const [k, back] of [[0, 5.5], [1, 10.5], [2, 15.5]]) {
-      const m = new THREE.Mesh(arrow.geometry, arrow.material); m.receiveShadow = true; m.castShadow = false;
-      const d = p.d - back, x = p.x + (centreX(d) - centreX(p.d)) * 0.5;
-      m.position.set(x, baseY(d, x) + 0.07, -d - 1.2); m.rotation.x = -(Math.PI / 2 + SLOPE_A); m.scale.setScalar(1 - k * 0.12); scene.add(m); stretches.push({ im: m, d0: d, d1: d + 3 });
-    }
   }
 
   // small marker flags where each ramp starts, tall pennants well outside the lip corners (they show how high it is)
@@ -731,17 +739,11 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
         }, '#fff0c8', { lip: 0.6, shadow: 0.9 });
       }
     }, { seed: 285 + i, pxPerUnit: 52, thickness: 0.08 }));
-    const park = course.zones.find((z) => z.id === 'park');
-    const features = [...course.ramps, ...course.rails].filter((p) => p.line === 'main' && p.d >= park.d && p.d < park.end).sort((a, b) => a.d - b.d);
-    let lastPair = -Infinity;
-    for (const p of features) {
-      if (p.d - lastPair < 78) continue;
-      lastPair = p.d;
-      for (const [i, side] of [-1, 1].entries()) {
-        const d = p.d + i * 3;
-        const flag = parkFlags[i].clone(); flag.name = 'park-flag';
-        addHinged(flag, centreX(d) + side * 18.6 - 1.3, d, -side * 0.18, 180, 0.48, 0, 2.8);
-      }
+    // (game/park-marks.js: the orange PARK flag on the lift's side is a quarter shorter and further out, so its sail
+    // stays under the lift cable behind it instead of poking through it)
+    for (const spot of parkFlagSpots(course)) {
+      const flag = parkFlags[spot.i].clone(); flag.name = 'park-flag'; flag.scale.setScalar(spot.scale);
+      addHinged(flag, spot.x, spot.d, -spot.side * 0.18, 180, 0.48, 0, 2.8 * spot.scale);
     }
   }
 
@@ -883,6 +885,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
 
   // ---- the lift: card towers, a string cable, red chairs that travel -------------------------------------------------
   const chairs = [];
+  let liftLines = [];
   {
     const TH = 11, arm = 2.1;
     const tp = [[-0.32, 0], [0.32, 0], [0.26, TH - 0.6], [arm, TH - 0.6], [arm, TH], [-arm, TH], [-arm, TH - 0.6], [-0.26, TH - 0.6]];
@@ -898,7 +901,7 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
       addHinged(structure, t.x, t.d, -Math.PI / 2, 590, 0, -0.2, arm, FLAT_SIDE, arm * 0.3 + 0.08);
     }
     const lines = [-1, 1].map((s) => towers.map((t) => new THREE.Vector3(t.x + s * (arm - 0.25), t.y, -t.d)));
-    buildLiftCables(scene, stretches, lines);
+    buildLiftCables(scene, stretches, lines); liftLines = lines;
     const cp = [[-0.04, 0], [0.04, 0], [0.04, -1.5], [0.7, -1.5], [0.7, -2.5], [0.55, -2.5], [0.55, -2.9], [-0.55, -2.9], [-0.55, -2.5], [-0.7, -2.5], [-0.7, -1.5], [-0.04, -1.5]];
     const chair = card(cp, (P) => { P.fill(COL.red); P.felt(0.3); P.layer((g) => g.fillRect(-0.58, -2.42, 1.16, 0.8), '#b83a32', { lip: 0.6, shadow: 0.8 }); P.layer((g) => g.fillRect(-0.04, -1.5, 0.08, 1.5), '#77798c', { lip: 0.2, shadow: 0.2 }); }, { pxPerUnit: 48, contact: null, folds: [], seed: 101 });
     const total = lines[0].length - 1;
@@ -1196,5 +1199,5 @@ export function buildWorld({ renderer, scene, course, test = false, onFlap = nul
     for (const c of clouds) { c.m.position.x += c.v * dt; if (c.m.position.x > 1500) c.m.position.x = -1500; }
   }
 
-  return { paper, groundY, update, resetPops, passGate, clearView, clearCrashView, wake, gateItems, pops, startBanner, finishBanner, backdrop, popCount: () => pops.length };
+  return { paper, groundY, update, resetPops, passGate, clearView, clearCrashView, wake, gateItems, pops, startBanner, finishBanner, backdrop, liftLines, popCount: () => pops.length };
 }

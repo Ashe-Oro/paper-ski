@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { preview } from 'vite';
 
-export async function withGamePage(review, errors = []) {
+export async function withGamePage(review, errors = [], query = 'test=1') {
   if (!existsSync('dist/index.html')) throw new Error('Run npm run build before capturing the game.');
   const logs = resolve('agent-logs');
   mkdirSync(logs, { recursive: true });
@@ -30,7 +30,7 @@ export async function withGamePage(review, errors = []) {
     });
     page.on('pageerror', e => errors.push(e.stack || e.message));
     page.on('requestfailed', r => errors.push(`Request failed: ${r.url()}`));
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?test=1`, { waitUntil: 'load' });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?${query}`, { waitUntil: 'load' });
     await page.waitForFunction(() => window.__game?.ready, null, { timeout: 90000 });
     await review(page);
     if (errors.length) throw new Error(errors.join('\n'));
@@ -62,7 +62,15 @@ export async function approachRail(page, rail) {
   }, rail);
 }
 
-export async function mountRail(page, rail) {
+/** Load the same build again with another query (another run, ?low=1) and wait until it is ready. */
+export async function openGame(page, query) {
+  await page.goto(new URL('/?' + query, page.url()).href, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.__game?.ready, null, { timeout: 90000 });
+}
+
+// v1.7.0: jump onto the rail riding along it (a 50-50, with a grab held through the hop), then switch the stance on
+// the rail with a fresh Right press (the active mid-grind input): the skis swing across it into a boardslide.
+export async function mountRail(page, rail, { stance = true } = {}) {
   await approachRail(page, rail);
   await page.keyboard.press('Space');
   await freezeWhen(page, `s.airborne || s.d > ${rail.d}`);
@@ -70,12 +78,16 @@ export async function mountRail(page, rail) {
     throw new Error('Space did not launch from the rail approach');
   }
   await page.keyboard.down('e');
-  await page.keyboard.down('ArrowRight');
-  await freezeWhen(page, 's.airTime >= 0.34 || !s.airborne');
-  await page.keyboard.up('ArrowRight');
   await freezeWhen(page, `s.rail || !s.airborne || s.d > ${rail.d + rail.len}`);
   await page.keyboard.up('e');
   const mounted = await page.evaluate(() => window.__game.state());
   if (mounted.rail !== rail.id) throw new Error(`Jump missed rail ${rail.id} at ${mounted.distance} m`);
+  if (stance) {
+    await freezeWhen(page, 's.grindDistance >= 3 || !s.rail');
+    await page.keyboard.down('ArrowRight');
+    await freezeWhen(page, 's.railStance === 1 || !s.rail');
+    await page.keyboard.up('ArrowRight');
+  }
   await freezeWhen(page, 's.grindDistance >= 10 || !s.rail');
+  return mounted;
 }

@@ -6,6 +6,32 @@ const FINISH_LOCK_MS = 850;
 const menuKey = (key) => key === 'Escape' || key === 'Backspace';
 const racing = (phase) => ['countdown', 'run', 'crashed'].includes(phase);
 
+/** Navigation results that only ask for a toast: a short tap of a hold key during the race. */
+export const HOLD_HINTS = { 'hint-restart': 'Hold R to restart', 'hint-menu': 'Hold Esc for menu' };
+/** The toast for a navigation result, or '' when it is a real action (or nothing). */
+export const holdHint = (action) => HOLD_HINTS[action] || '';
+
+/**
+ * The fixed-step accumulator of the frame loop. advance(elapsed, scale) takes the wall time of a frame (capped at
+ * maxFrame, scaled for slow motion) and returns how many physics steps to run. Whatever a slow frame cannot simulate
+ * (the cap, or more than maxSteps) is dropped, not owed: the run clock is the stepped time (game.js), so a lagging
+ * machine plays in slow motion against an honest clock instead of losing seconds it never got to ski.
+ */
+export function createSimClock({ step = 1 / 120, maxFrame = 0.25, maxSteps = 40 } = {}) {
+  let acc = 0;
+  return {
+    step,
+    advance(elapsed, scale = 1) {
+      acc += Math.min(maxFrame, Math.max(0, elapsed || 0)) * scale;
+      const n = Math.min(maxSteps, Math.floor(acc / step + 1e-9));
+      acc = n === maxSteps ? 0 : Math.max(0, acc - n * step);
+      return n;
+    },
+    reset() { acc = 0; },
+    get pending() { return acc; },
+  };
+}
+
 const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'Enter', 'Escape', 'Backspace', 'KeyR', 'ShiftLeft', 'ShiftRight']);
 
 export function captureGameKey(event, phase) {
@@ -81,11 +107,13 @@ export function createRunControls() {
       return null;
     },
     poll,
+    /** The key came up: the action if the hold was long enough, otherwise a hint that it has to be held. */
     release(key, phase, now) {
       if (guard?.key !== key) return null;
-      const action = poll(phase, now);
+      const pending = guard.action, action = poll(phase, now);
+      const tapped = guard !== null;   // still armed: released early, in the race
       guard = null;
-      return action;
+      return action || (tapped ? `hint-${pending}` : null);
     },
     cancel() { guard = null; },
     get guard() { return guard; },

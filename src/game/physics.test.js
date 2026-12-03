@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateCourse, centreX, railX, featureHeight, RAMP_FOLD, EDGE, HALF_W } from './course.js';
-import { createSkier, stepSkier, boostSkier, cancelJump, airPoints, trickPoints, grabName, PHYS, GRAB_POINTS, kmh } from './physics.js';
+import { createSkier, stepSkier, boostSkier, cancelJump, airPoints, trickPoints, grabName, PHYS, GRAB_POINTS, kmh, AIR_SCALE, BIG_AIR_TIME } from './physics.js';
 
 const course = generateCourse(1);
 const DT = 1 / 120;
@@ -97,7 +97,7 @@ describe('skier physics', () => {
     expect(plain.land.airTime).toBeLessThan(0.9);
     expect(airPoints(plain.land.airTime, true, false)).toBe(0);
     expect(pop.land.popped).toBe(true);
-    expect(pop.land.airTime).toBeGreaterThan(plain.land.airTime + 1);
+    expect(pop.land.airTime).toBeGreaterThan(plain.land.airTime + 0.7);
     expect(pop.s.d).toBeGreaterThan(p.d + p.len + 15);
   });
   it('charges while Space is held and spends the charge on release at the lip', () => {
@@ -126,7 +126,7 @@ describe('skier physics', () => {
   it('cancelling an armed lip pop clears the launch and flip before reaching the edge', () => {
     const p = course.ramps[0], s = createSkier(p.d + p.len - 3, p.x); s.speed = 16;
     stepSkier(s, { jump: true, jumpHeld: true, flip: true }, course, DT);
-    expect(s.lipRamp).toBe(p); expect(s.lipImpulse).toBeGreaterThan(10); expect(s.lipFlip).toBe(true);
+    expect(s.lipRamp).toBe(p); expect(s.lipImpulse).toBeGreaterThan(PHYS.rampPop); expect(s.lipFlip).toBe(true);
     cancelJump(s);
     expect(s).toMatchObject({ lipRamp: null, lipImpulse: 0, lipFlip: false, charging: false, jumpCharge: 0 });
     const ev = run(s, { jumpReleased: true }, 2, {}, course);
@@ -315,15 +315,6 @@ describe('big air and the spin trick', () => {
     expect(ev.some(e => e.type === 'spin')).toBe(false);
     expect(ev.find(e => e.type === 'land')).toMatchObject({ spins: 0 });
   });
-  it('holding all the way down still squares up for the landing (no unfair wipeout)', () => {
-    for (const v of [10, 14, 18, 22, 26]) { const r = fly(() => 1, {}, v); expect(r.crash).toBeUndefined(); expect(r.land.spins).toBeGreaterThanOrEqual(1); }
-  });
-  it('a short flat hop squares up without rounding a partial spin up to 360', () => {
-    const s = createSkier(30); s.speed = 14;
-    const ev = run(s, { jump: true, steer: 1 }, 1.5, {});
-    expect(ev.some((e) => e.type === 'crash')).toBe(false);
-    expect(ev.find((e) => e.type === 'land').spins).toBe(0);
-  });
   it('counts only the driven spin before contact when a tick crosses a kicker fold', () => {
     const d = p.d + p.len * RAMP_FOLD.t - 0.125;
     const halfTickFrom360 = 2 * Math.PI - PHYS.spinRate * DT / 2;
@@ -398,7 +389,7 @@ describe('big air and the spin trick', () => {
     const plain = { ...s };
     const baseline = run(plain, { tuck: true }, 0.45, {}, course);
     const landing = baseline.find(e => e.type === 'land');
-    expect(landing.airTime - s.airTime).toBeCloseTo(0.43, 2);
+    expect(landing.airTime - s.airTime).toBeLessThan(PHYS.flipTime);
     expect(plain.ground).toBeGreaterThan(1);
 
     expect(stepSkier(s, { tuck: true, flip: true }, course, DT)).toContainEqual({ type: 'toolow' });
@@ -421,8 +412,8 @@ describe('big air and the spin trick', () => {
     }
   });
   it.each([
-    { d: 8, h: 8, aligned: false },
-    { d: 12, h: 7, aligned: true },
+    { d: 5, h: 8.5, aligned: false },
+    { d: 8, h: 8, aligned: true },
   ])('checks pitch on an early rail catch during a second flip (aligned: $aligned)', ({ d, h, aligned }) => {
     const rail = { x: 0, endX: 0, d, len: 40, h };
     const terrain = { ...groomer, rails: [rail] };
@@ -471,16 +462,17 @@ describe('edge grip', () => {
 
 describe('air points', () => {
   it('needs real air, grows with time, ramps and pops pay more', () => {
-    expect(airPoints(0.3, false, true)).toBe(0);
-    expect(airPoints(0.7, false, true)).toBe(3);
-    expect(airPoints(1.0, true, false)).toBe(0);
-    expect(airPoints(1.0, true, true)).toBe(250);
-    expect(airPoints(1.0, true, true, 2)).toBe(250 + trickPoints(2));
+    // seconds of air are worth what the 1.41x longer v1.6 flight was: 0.71 s now pays what 1.0 s did
+    expect(airPoints(0.2, false, true)).toBe(0);
+    expect(airPoints(0.5, false, true)).toBe(3);
+    expect(airPoints(0.71, true, false)).toBe(0);
+    expect(airPoints(0.71, true, true)).toBe(250);
+    expect(airPoints(0.71, true, true, 2)).toBe(250 + trickPoints(2));
   });
 });
 
 describe('park features and landing forgiveness', () => {
-  const rail = { x: 0, endX: 2, d: 12, len: 40, h: 0.85, kind: 'origami' };
+  const rail = { x: 0, endX: 2, d: 12, len: 40, h: 0.43, kind: 'origami' };
   const park = { ...groomer, rails: [rail] };
 
   it('surges from cruising speed on the first second of tuck', () => {
@@ -534,7 +526,13 @@ describe('park features and landing forgiveness', () => {
     };
     expect(cross(0.2, rail.h + 0.01, -2)).toMatchObject({ name: 'BOARDSLIDE' });
     expect(cross(0.2, rail.h + 0.01, -2, false)).toBeUndefined();
-    expect(cross(1.5, rail.h + 0.01, -2)).toBeUndefined();
+    // the catch band: within 1.5 m of the deck line at deck height (1.4-1.6 m by the v1.7.0 brief; 0.78 m in v1.6)
+    expect(PHYS.railReach).toBeGreaterThanOrEqual(1.4); expect(PHYS.railReach).toBeLessThanOrEqual(1.6);
+    const deckX = railX(rail, 13);
+    expect(cross(deckX + 1.39, rail.h + 0.01, -2)).toMatchObject({ rail });
+    expect(cross(deckX - 1.39, rail.h + 0.01, -2)).toMatchObject({ rail });
+    expect(cross(deckX + 1.61, rail.h + 0.01, -2)).toBeUndefined();
+    expect(cross(deckX - 1.61, rail.h + 0.01, -2)).toBeUndefined();
     expect(cross(0.2, rail.h - 0.01, 2)).toBeUndefined();
     expect(cross(0.2, rail.h - 0.01, -2)).toBeUndefined();
     expect(cross(0.2, 3.5, -2)).toBeUndefined();
@@ -565,7 +563,7 @@ describe('park features and landing forgiveness', () => {
     const deck = { d: 9, len: 2, x: -1, endX: 1, h: 1 };
     const terrain = { ...groomer, rails: [deck] };
     const vy = -2, air = 1 + (PHYS.gravity * DT - vy) * DT / 4;
-    for (const [x, caught] of [[0.8, false], [-0.8, true]]) {
+    for (const [x, caught] of [[1.6, false], [-0.8, true]]) {
       const s = createSkier(9.85, x);
       Object.assign(s, { airborne: true, popped: true, airTime: 0.5, vy, air, speed: 40 });
       const events = stepSkier(s, {}, terrain, DT);
@@ -664,16 +662,24 @@ describe('park features and landing forgiveness', () => {
     }
     expect(land(0, Math.PI * 1.85).find((e) => e.type === 'land').flips).toBe(0);
   });
-  it('lets a spin assist reach tolerance only if there is enough time before touchdown', () => {
-    const vy = -10;
-    for (const fraction of [0.25, 0.75]) {
-      const s = createSkier();
-      const air = (PHYS.gravity * DT - vy) * DT * fraction;
-      const spinA = Math.PI - PHYS.spinSafe - PHYS.spinRate * DT / 2;
+  it('trims a released spin square only inside the landable angle, and only as fast as a spin turns', () => {
+    const vy = -10, offAxis = (a) => Math.abs(a - Math.round(a / Math.PI) * Math.PI);
+    // released 60 degrees short of switch with a quarter second to fall: trimmed to switch, lands, no spin credit
+    const near = createSkier();
+    Object.assign(near, { air: 4, vy, spinA: Math.PI - 1.05, airborne: true, popped: true, airTime: 0.5 });
+    let trimmed = 0; const events = [];
+    while (near.airborne) { const before = near.spinA; events.push(...stepSkier(near, {}, groomer, DT)); if (near.airborne) trimmed = Math.max(trimmed, near.spinA - before); }
+    expect(trimmed).toBeGreaterThan(0); expect(trimmed).toBeLessThanOrEqual(PHYS.spinRate * DT + 1e-9);
+    expect(events.find(e => e.type === 'land')).toMatchObject({ spins: 0 });
+    expect(events.some(e => e.type === 'crash' || e.type === 'spin')).toBe(false);
+    // released a hair outside the landable angle: never touched, however long the fall
+    for (const air of [0.05, 4, 40]) {
+      const s = createSkier(), spinA = Math.PI - PHYS.spinSafe - 0.01;
       Object.assign(s, { air, vy, spinA, airborne: true, popped: true, airTime: 0.5 });
-      const events = stepSkier(s, {}, groomer, DT);
-      if (fraction < 0.5) expect(events.find(e => e.type === 'crash')).toMatchObject({ cause: 'BAD LANDING' });
-      else expect(events.find(e => e.type === 'land')).toMatchObject({ spins: 0 });
+      const out = [];
+      while (s.airborne && !s.crashT) { out.push(...stepSkier(s, {}, groomer, DT)); if (s.airborne) expect(offAxis(s.spinA)).toBeCloseTo(PHYS.spinSafe + 0.01, 9); }
+      expect(out.find(e => e.type === 'crash')).toMatchObject({ cause: 'BAD LANDING', wipeout: true });
+      expect(out.some(e => e.type === 'land')).toBe(false);
     }
   });
   it('credits a flip only if the turn finishes before reaching the rail deck', () => {
@@ -697,10 +703,245 @@ describe('park features and landing forgiveness', () => {
     for (const offset of [-0.001, 0.001]) {
       const s = createSkier();
       const flipA = PHYS.flipSafe + offset - 2 * Math.PI * airDt / PHYS.flipTime;
-      Object.assign(s, { air, vy, airborne: true, popped: true, airTime: 0.11, flipActive: true, flipA });
+      Object.assign(s, { air, vy, airborne: true, popped: true, airTime: 0.05, flipActive: true, flipA });
       const events = stepSkier(s, {}, groomer, DT);
       expect(events.some(e => e.type === 'crash')).toBe(offset > 0);
       expect(events.some(e => e.type === 'land' || e.type === 'flip')).toBe(false);
     }
+  });
+});
+
+describe('the landing rule (v1.7.0): aligned skis never crash, broadside skis always do', () => {
+  const offAxis = (a) => Math.abs(a - Math.round(a / Math.PI) * Math.PI);
+  /** Fall from `air` metres with the given state and inputs until the snow; returns the events and the angle at the last airborne step. */
+  const fall = (state, input = {}, opts = {}) => {
+    const s = Object.assign(createSkier(), { airborne: true, popped: true, airTime: 0.4 }, state), events = [];
+    let last = s.spinA;
+    for (let i = 0; i < 20 / DT && s.airborne && !s.crashT; i++) { last = s.spinA; events.push(...stepSkier(s, input, groomer, DT, opts)); }
+    return { s, events, last, land: events.find(e => e.type === 'land'), crash: events.find(e => e.type === 'crash') };
+  };
+  it('straight (0 degrees) and switch (180 degrees) landings absorb any drop height and any impact speed', () => {
+    for (const air of [0.3, 3, 30, 300, 1500]) for (const vy of [4, -5, -40, -120]) for (const speed of [0, 12, 38, PHYS.maxSpeed]) {
+      for (const spinA of [0, Math.PI, -Math.PI, 2 * Math.PI, -3 * Math.PI]) for (const popped of [true, false]) {
+        const r = fall({ air, vy, speed, spinA, popped });
+        expect(r.crash, `air ${air} vy ${vy} speed ${speed} spin ${spinA}`).toBeUndefined();
+        expect(r.land).toMatchObject({ spins: 0, flips: 0 });
+        expect(r.s).toMatchObject({ airborne: false, air: 0, vy: 0, crashT: 0 });
+      }
+    }
+  });
+  it('a held tuck, brake, grab or a finished flip does not turn an aligned landing into a crash', () => {
+    for (const input of [{ tuck: true }, { brake: true }, { grab: true }, { grab: 'tail' }]) {
+      for (const spinA of [0, Math.PI]) expect(fall({ air: 200, vy: -60, speed: 45, spinA }, input).crash).toBeUndefined();
+    }
+    expect(fall({ air: 200, vy: -60, speed: 45, flips: 1, flipA: 2 * Math.PI }).crash).toBeUndefined();
+  });
+  it('skis left broadside (90 degrees) bail with BAD LANDING: the last trim never rescues them', () => {
+    for (const air of [0.02, 0.5, 5, 50]) for (const spinA of [Math.PI / 2, -Math.PI / 2, 1.5 * Math.PI, Math.PI / 2 + 0.3, Math.PI / 2 - 0.3]) {
+      const r = fall({ air, vy: -3, speed: 20, spinA });
+      expect(r.crash, `air ${air} spin ${spinA}`).toMatchObject({ cause: 'BAD LANDING', wipeout: true, obstacle: null });
+      expect(r.land).toBeUndefined();
+      expect(offAxis(r.last)).toBeCloseTo(offAxis(spinA), 9);   // untouched all the way down
+      expect(r.s.crashT).toBe(PHYS.crashTime);
+    }
+  });
+  it('a spin held into the snow keeps turning and lands at the angle it has: clean when aligned, a bail when sideways', () => {
+    const outcomes = { land: 0, crash: 0 };
+    for (let air = 1; air <= 9; air += 0.25) for (const steer of [-1, 1]) {
+      const r = fall({ air, vy: 0, speed: 20 }, { steer });
+      // the spin was still being driven on the last airborne step (no squaring up near the snow)
+      const final = offAxis(r.last + Math.sign(steer) * PHYS.spinRate * DT / 2), margin = PHYS.spinRate * DT;
+      if (Math.abs(final - PHYS.spinSafe) < margin) continue;   // within one step of the line: either is right
+      if (final > PHYS.spinSafe) { expect(r.crash, `air ${air}`).toMatchObject({ cause: 'BAD LANDING' }); expect(r.land).toBeUndefined(); outcomes.crash++; }
+      else { expect(r.crash, `air ${air}`).toBeUndefined(); expect(r.land).toBeTruthy(); outcomes.land++; }
+    }
+    expect(outcomes.land).toBeGreaterThan(8); expect(outcomes.crash).toBeGreaterThan(8);
+  });
+  it('a tapped flat hop with the spin held ends just short of a full turn: it lands, with no 360', () => {
+    const s = createSkier(30); s.speed = 14; let last = 0; const ev = [];
+    for (let i = 0; i < 150 && (i === 0 || s.airborne); i++) { last = s.spinA; ev.push(...stepSkier(s, { jump: i === 0, steer: 1 }, groomer, DT, {})); }
+    expect(last).toBeGreaterThan(Math.PI * 1.7); expect(last).toBeLessThan(2 * Math.PI);
+    expect(ev.find(e => e.type === 'land')).toMatchObject({ spins: 0 });
+    expect(ev.some(e => e.type === 'crash' || e.type === 'spin')).toBe(false);
+  });
+  it('the same hop with the key let go at a quarter turn stays broadside and bails', () => {
+    const s = createSkier(30); s.speed = 14; const ev = [];
+    for (let i = 0; i < 150 && (i === 0 || s.airborne) && !s.crashT; i++) ev.push(...stepSkier(s, { jump: i === 0, steer: s.spinA < Math.PI / 2 ? 1 : 0 }, groomer, DT, {}));
+    expect(ev.find(e => e.type === 'crash')).toMatchObject({ cause: 'BAD LANDING' });
+    expect(ev.some(e => e.type === 'land')).toBe(false);
+  });
+  it('an unfinished flip still bails on its tilt, and invincible review runs never do', () => {
+    expect(fall({ air: 3, vy: -5, flipA: Math.PI }).crash).toMatchObject({ cause: 'BAD LANDING' });
+    expect(fall({ air: 3, vy: -5, spinA: Math.PI / 2 }, {}, { invincible: true }).crash).toBeUndefined();
+  });
+});
+
+describe('active grinding (v1.7.0)', () => {
+  const rail = { x: 0, endX: 0, d: 6, len: 60, h: 0.43, kind: 'origami' }, log = { ...rail, kind: 'log' };
+  const mount = (deck, spinA = 0, steer = 0) => {
+    const terrain = { ...groomer, rails: [deck] }, s = createSkier(7, 0.4);
+    Object.assign(s, { airborne: true, popped: true, airTime: 0.4, air: deck.h + 0.01, vy: -2, speed: 14, spinA });
+    const events = stepSkier(s, { steer }, terrain, DT);
+    expect(events.find(e => e.type === 'grind')).toMatchObject({ rail: deck });
+    return { s, terrain };
+  };
+  const tap = (s, terrain, steer, seconds = 0.05) => {
+    const events = run(s, { steer }, seconds, {}, terrain);
+    events.push(...run(s, {}, 0.05, {}, terrain));
+    return events.filter(e => e.type === 'railswitch');
+  };
+  it('a fresh Left / Right press on the rail switches the stance: 50-50 <-> BOARDSLIDE', () => {
+    const { s, terrain } = mount(rail);
+    expect(s).toMatchObject({ grindName: '50-50', railStance: 0, railSwitches: 0 });
+    run(s, {}, 0.3, {}, terrain);
+    expect(tap(s, terrain, 1)).toEqual([{ type: 'railswitch', rail, name: 'BOARDSLIDE', n: 1, dir: 1 }]);
+    expect(s).toMatchObject({ grindName: 'BOARDSLIDE', railStance: 1, railFace: 1, rail });
+    run(s, {}, 0.3, {}, terrain);
+    expect(tap(s, terrain, -1)).toEqual([{ type: 'railswitch', rail, name: '50-50', n: 2, dir: -1 }]);
+    expect(s).toMatchObject({ grindName: '50-50', railStance: 0, railSwitches: 2 });
+  });
+  it('holding a key is one switch, a key held from the flight in is none, and two switches need a gap', () => {
+    const held = mount(rail, 0, 1);
+    expect(run(held.s, { steer: 1 }, 1, {}, held.terrain).some(e => e.type === 'railswitch')).toBe(false);
+    const { s, terrain } = mount(rail);
+    expect(run(s, { steer: -1 }, 1, {}, terrain).filter(e => e.type === 'railswitch')).toHaveLength(1);
+    // straight from Right to Left inside the gap: the second waits for switchGap
+    const quick = mount(rail);
+    run(quick.s, {}, 0.3, {}, quick.terrain);
+    expect(stepSkier(quick.s, { steer: 1 }, quick.terrain, DT).filter(e => e.type === 'railswitch')).toHaveLength(1);
+    expect(run(quick.s, { steer: -1 }, PHYS.switchGap - 0.05, {}, quick.terrain).some(e => e.type === 'railswitch')).toBe(false);
+    expect(run(quick.s, { steer: -1 }, 0.1, {}, quick.terrain).filter(e => e.type === 'railswitch')).toHaveLength(1);
+  });
+  it('a sideways arrival starts in a boardslide, a log has its own names, and leaving the rail resets the stance', () => {
+    expect(mount(rail, Math.PI / 2).s).toMatchObject({ grindName: 'BOARDSLIDE', railStance: 1 });
+    const { s, terrain } = mount(log, Math.PI / 2);
+    expect(s).toMatchObject({ grindName: 'LOG RIDE', railStance: 0 });
+    run(s, {}, 0.3, {}, terrain);
+    expect(tap(s, terrain, 1)[0]).toMatchObject({ name: 'LOG SLIDE' });
+    expect(stepSkier(s, { jump: true }, terrain, DT).find(e => e.type === 'railpop')).toMatchObject({ name: 'LOG SLIDE' });
+    expect(s).toMatchObject({ rail: null, railStance: 0, grindName: '' });
+  });
+  describe('rolling off the end of a rail without a pop', () => {
+    const DECKS = { log: 0.34, origami: 0.43, fence: 0.5, bridge: 0.58 };
+    /** Ride the last metres of a rail and off its end with `input` held all the way to the snow. */
+    const rollOff = (deck, terrain, input, { speed = 16, stance = 0, from = 4 } = {}) => {
+      const d = deck.d + deck.len - from, s = createSkier(d, railX(deck, d)), events = [];
+      Object.assign(s, { rail: deck, ground: deck.h, speed, railStance: stance, grindName: stance ? 'BOARDSLIDE' : '50-50' });
+      let maxSpin = 0, left = false;
+      for (let i = 0; i < 6 / DT && !s.crashT && !(left && !s.airborne); i++) {
+        events.push(...stepSkier(s, typeof input === 'function' ? input(s) : input, terrain, DT, {}));
+        left ||= !s.rail; maxSpin = Math.max(maxSpin, Math.abs(s.spinA));
+      }
+      return { s, events, maxSpin, pop: events.find(e => e.type === 'railpop'), land: events.find(e => e.type === 'land'), crash: events.find(e => e.type === 'crash') };
+    };
+    const decks = Object.entries(DECKS).flatMap(([kind, h]) => [0, 3, -3].map(endX => ({ x: 0, endX, d: 6, len: 60, h, kind })));
+
+    it('the deck heights under test are the ones the mountains use', () => {
+      const used = new Map();
+      for (const seed of [1, 2, 3]) for (const r of generateCourse(seed).rails) used.set(r.kind, r.h);
+      expect(Object.fromEntries(used)).toEqual(DECKS);
+    });
+    it('with no key held it lands clean on every kind of rail', () => {
+      for (const deck of decks) for (const tuck of [false, true]) {
+        const r = rollOff(deck, { ...groomer, rails: [deck] }, { tuck });
+        expect(r.pop, deck.kind).toMatchObject({ rail: deck, timed: false });
+        expect(r.crash, deck.kind).toBeUndefined();
+        expect(r.land, deck.kind).toMatchObject({ fromRail: true, popped: false, spins: 0 });
+        expect(r.s).toMatchObject({ airborne: false, crashT: 0, rail: null });
+      }
+    });
+    it('with Left / Right held it lands clean too, with the skis square: every rail, speed, stance and tuck', () => {
+      for (const deck of decks) for (const steer of [-1, 1, -0.4, 0.4]) for (const tuck of [false, true]) for (const speed of [6, 16, 38, PHYS.maxSpeed]) for (const stance of [0, 1]) {
+        const label = `${deck.kind} endX ${deck.endX} steer ${steer} tuck ${tuck} speed ${speed} stance ${stance}`;
+        const r = rollOff(deck, { ...groomer, rails: [deck] }, { steer, tuck }, { speed, stance });
+        expect(r.pop, label).toMatchObject({ timed: false });
+        expect(r.crash, label).toBeUndefined();
+        expect(r.land, label).toMatchObject({ fromRail: true, popped: false, spins: 0 });
+        expect(r.maxSpin, label).toBe(0);
+        expect(r.events.some(e => e.type === 'spin'), label).toBe(false);
+      }
+    });
+    it('a key pressed in the air after the roll-off, or swapped on the way down, does not spin it either', () => {
+      for (const deck of decks) for (const steer of [-1, 1]) {
+        const terrain = { ...groomer, rails: [deck] };
+        for (const input of [(s) => ({ steer: s.rail ? 0 : steer }), (s) => ({ steer: s.rail ? -steer : steer }), (s) => ({ steer: s.air > deck.h / 2 ? steer : -steer })]) {
+          const r = rollOff(deck, terrain, input);
+          expect(r.crash, deck.kind).toBeUndefined(); expect(r.land, deck.kind).toBeTruthy(); expect(r.maxSpin).toBe(0);
+        }
+      }
+    });
+    it('the held key aims the landing instead: the skier drifts to that side', () => {
+      const deck = decks.find(r => r.kind === 'bridge' && r.endX === 0), terrain = { ...groomer, rails: [deck] };
+      const x = (steer) => { const r = rollOff(deck, terrain, (s) => ({ steer: s.rail ? 0 : steer })); run(r.s, { steer }, 0.01, {}, terrain); return r.s.heading; };
+      expect(x(1)).toBeGreaterThan(0.01); expect(x(-1)).toBeLessThan(-0.01); expect(x(0)).toBeCloseTo(0, 6);
+    });
+    it('no rail on the three mountains ends in a BAD LANDING when rolled off with a key held', () => {
+      let rolled = 0;
+      for (const seed of [1, 2, 3]) {
+        const mountain = generateCourse(seed);
+        for (const deck of mountain.rails) for (const steer of [-1, 0, 1]) for (const tuck of [false, true]) {
+          const r = rollOff(deck, mountain, { steer, tuck }, { speed: tuck ? 38 : 19, from: Math.min(4, deck.len / 2) });
+          expect(r.pop, `seed ${seed} rail at ${deck.d}`).toBeTruthy();
+          if (r.crash) expect(r.crash.cause, `seed ${seed} ${deck.kind} at ${deck.d} steer ${steer} tuck ${tuck}`).not.toBe('BAD LANDING');
+          rolled++;
+        }
+      }
+      expect(rolled).toBeGreaterThan(60);
+    });
+    it('a POPPED rail exit still spins with the key, and still bails if the skis are left broadside', () => {
+      for (const deck of decks) for (const steer of [-1, 1]) {
+        const terrain = { ...groomer, rails: [deck] };
+        const pop = (s) => !!s.rail && s.d >= deck.d + deck.len - 2;
+        const held = rollOff(deck, terrain, (s) => ({ jump: pop(s), steer: s.rail ? 0 : steer }));
+        expect(held.pop).toMatchObject({ timed: true });
+        expect(held.maxSpin).toBeGreaterThan(Math.PI);
+        const quarter = rollOff(deck, terrain, (s) => ({ jump: pop(s), steer: !s.rail && Math.abs(s.spinA) < Math.PI / 2 ? steer : 0 }));
+        expect(quarter.crash, deck.kind).toMatchObject({ cause: 'BAD LANDING', wipeout: true });
+        expect(quarter.land).toBeUndefined();
+      }
+    });
+  });
+  it('steering on the snow beside a rail, with no jump, never grinds or switches', () => {
+    const terrain = { ...groomer, rails: [rail] }, s = createSkier(0, 0.2); s.speed = 16;
+    const events = run(s, { steer: 1 }, 0.4, {}, terrain);
+    events.push(...run(s, { steer: -1 }, 0.4, {}, terrain), ...run(s, { tuck: true }, 4, {}, terrain));
+    expect(s.d).toBeGreaterThan(rail.d + rail.len);
+    expect(events.some(e => ['grind', 'railswitch', 'railpop'].includes(e.type))).toBe(false);
+  });
+});
+
+describe('jump height (v1.7.0: half of v1.6)', () => {
+  const apex = (input, hold = 0) => {
+    const s = createSkier(30, 0); s.speed = 16; let peak = 0, land = null;
+    if (hold) { run(s, { jump: true, jumpHeld: true }, hold, {}, groomer); stepSkier(s, { jumpHeld: false, jumpReleased: true }, groomer, DT); }
+    else stepSkier(s, input, groomer, DT);
+    for (let i = 0; i < 400 && !land; i++) { peak = Math.max(peak, s.air); land = stepSkier(s, {}, groomer, DT).find(e => e.type === 'land'); }
+    return { peak, airTime: land.airTime };
+  };
+  it('launch speeds are the v1.6 ones times sqrt(1/2)', () => {
+    const v16 = { jump: 5.8, chargePop: 1.3, rampPop: 10.5, popSpeed: 0.04, popTurbo: 0.7, coastPop: 1.1, railPop: 5.8 };
+    for (const [key, was] of Object.entries(v16)) expect(PHYS[key] / was, key).toBeCloseTo(AIR_SCALE, 2);
+    expect(AIR_SCALE).toBeCloseTo(Math.sqrt(0.5), 12);
+  });
+  it('a tapped hop peaks at half the old 1.29 m and a full charge at half the old 1.94 m', () => {
+    const tapped = apex({ jump: true }), charged = apex({}, 0.6);
+    expect(tapped.peak).toBeGreaterThan(0.6); expect(tapped.peak).toBeLessThan(0.7);
+    expect(charged.peak).toBeGreaterThan(0.9); expect(charged.peak).toBeLessThan(1.02);
+    expect(tapped.airTime).toBeGreaterThan(0.58); expect(tapped.airTime).toBeLessThan(0.68);
+  });
+  it('trick timings shrink with the air: a tapped hop still fits a flip and a grab, and big air is still beyond a charged hop', () => {
+    const tapped = apex({ jump: true }), charged = apex({}, 0.6);
+    expect(PHYS.flipTime).toBeLessThan(tapped.airTime); expect(PHYS.flipTime / 0.62).toBeCloseTo(AIR_SCALE, 1);
+    expect(PHYS.grabHold / 0.3).toBeCloseTo(AIR_SCALE, 1);
+    expect(2 * Math.PI / PHYS.spinRate / 0.78).toBeCloseTo(AIR_SCALE, 1);
+    expect(BIG_AIR_TIME).toBeGreaterThan(charged.airTime); expect(BIG_AIR_TIME / 1.5).toBeCloseTo(AIR_SCALE, 1);
+    const flip = createSkier(30, 0); flip.speed = 16;
+    const events = [...stepSkier(flip, { jump: true, flip: true }, groomer, DT), ...run(flip, { grab: true }, 1, {}, groomer)];
+    expect(events.find(e => e.type === 'land')).toMatchObject({ flips: 1, grabs: 1 });
+    expect(events.some(e => e.type === 'crash')).toBe(false);
+  });
+  it('every rail deck on the three mountains is below a tapped hop', () => {
+    const tapped = apex({ jump: true });
+    for (const seed of [1, 2, 3]) for (const rail of generateCourse(seed).rails) expect(rail.h).toBeLessThan(tapped.peak - 0.05);
   });
 });

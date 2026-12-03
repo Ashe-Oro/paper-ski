@@ -16,7 +16,7 @@ export function runById(id) { return RUNS.find((r) => r.id === Number(id)) || RU
 export const lowQuality = (params) => params.get('q') === 'low' || params.get('low') === '1';
 
 /** Keep scores from different scoring rules in separate record books. */
-export const bestKey = (seed) => `paper-ski-best-v1.6-${seed}`;
+export const bestKey = (seed) => `paper-ski-best-v1.7-${seed}`;
 
 /**
  * What the page should load: ?run=2 picks a run; ?seed= and ?light= override its course and its light (review shots).

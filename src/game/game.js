@@ -7,24 +7,65 @@ export const RULES = {
   gatePoints: 100, streakPoints: 20, streakMax: 5,
   missPenalty: 2.0,     // seconds added to the clock for a missed gate
   parTime: 240, timePoints: 200,
-  comboWindow: 3.5, comboStep: 2, multMax: 5,
+  // The chain stays open 5.5 s after its last link: the longest gate gap on the mountains is about 190 m, a little
+  // under 5 s in a tuck (38.5 m/s), so a clean gate-only line in a tuck is one chain from gate to gate.
+  comboWindow: 5.5, comboStep: 2, multMax: 5,
+  // An action only becomes a LINK (and only then raises the multiplier and re-opens the window) when it is worth at
+  // least this much on its own. A gate (100+), a rail mount (125), a kicker or big-air landing (50+) and any full-value
+  // trick clear it; a flat Space hop (3-4 points of air, 8-16 for a 4 % flat-hop trick) never does.
+  linkMin: 50,
   nearMissPoints: 25, smashPoints: 100, smashEdge: 0.9, bigAir: BIG_AIR_TIME,
   grindPoints: 125, grindPerMetre: 8, timedPopPoints: 250,
+  switchPoints: 75, switchMax: 3,   // a stance switch on a rail: paid (and linked) for the first three on each rail
   fullTurboPoints: 2000, // multiplied trick and grind points banked for one full meter
   threadTime: 1.0,
-  grades: [['S', 85000, 0.9], ['A', 50000, 0.8], ['B', 18000, 0.7]],
-  sTime: 190, sMaxCrashes: 2, sSkillBank: 2500,
+  // v1.7.0 calibration (scripts/grade-routes.mjs, all three mountains). With the 5.5 s window a clean tuck through
+  // every gate is ONE chain at x5: about 75,000 points with no trick at all. The freestyle route banks 260-290,000.
+  // So A sits above the best no-trick line and S well above it; B is a clean descent (a cruise through every gate is
+  // about 25,000). Every stamp also has a crash cap, and the top two need a real bank of tricks or grinds in one
+  // chain: racing the gates alone, however cleanly, tops out at B, and a run that keeps crashing is a C whatever it
+  // scored (the 9-crash tuck-only run QA stamped B in v1.6 scores about 8,400 here: C twice over).
+  grades: [['S', 150000, 0.9], ['A', 90000, 0.8], ['B', 20000, 0.7]],
+  maxCrashes: { S: 2, A: 3, B: 4 },
+  skillBank: { S: 2500, A: 500, B: 0 },
+  sTime: 190,
 };
+// the S row's own names (the finish card and older checks read these)
+RULES.sMaxCrashes = RULES.maxCrashes.S; RULES.sSkillBank = RULES.skillBank.S;
 
-/** The S stamp also requires a fast clock, a big bank of tricks or grinds and a clean run. */
-export function gradeFor({ score = 0, gatesPassed = 0, gates = 0, time = Infinity, crashes = 0, bestSkillBank = 0 } = {}) {
+/** Why a grade is refused, or '' when the run has earned it: 'score' | 'gates' | 'time' | 'crashes' | 'tricks'. */
+export function gradeShortfall(grade, { score = 0, gatesPassed = 0, gates = 0, time = Infinity, crashes = 0, bestSkillBank = 0 } = {}) {
+  const row = RULES.grades.find(([g]) => g === grade);
+  if (!row) return '';
   const share = gates > 0 ? gatesPassed / gates : 1;
-  for (const [grade, need, gateShare] of RULES.grades) {
-    if (score < need || share < gateShare - 1e-9) continue;
-    if (grade === 'S' && (time > RULES.sTime || crashes > RULES.sMaxCrashes || bestSkillBank < RULES.sSkillBank)) continue;
-    return grade;
-  }
+  if (share < row[2] - 1e-9) return 'gates';
+  if (score < row[1]) return 'score';
+  if (grade === 'S' && time > RULES.sTime) return 'time';
+  if (crashes > RULES.maxCrashes[grade]) return 'crashes';
+  if (bestSkillBank < RULES.skillBank[grade]) return 'tricks';
+  return '';
+}
+
+/** The best stamp the run has earned. S also requires a fast clock. Every stamp has a crash cap; S and A need a trick bank. */
+export function gradeFor(run = {}) {
+  for (const [grade] of RULES.grades) if (!gradeShortfall(grade, run)) return grade;
   return 'C';
+}
+
+/**
+ * The next rail worth jumping for: ahead of a skier on the snow, within reach of a hop (`ahead` metres, more at speed)
+ * and close enough across the hill to line up. null in the air, on a rail, or with none coming. The HUD's approach cue.
+ */
+export function railCue(course, s, { ahead = 40, across = 6 } = {}) {
+  if (s.airborne || s.rail || s.crashT > 0) return null;
+  const reach = Math.max(ahead, s.speed * 1.4);
+  let best = null;
+  for (const rail of course.rails || []) {
+    const gap = rail.d - s.d;
+    if (gap <= 0 || gap > reach || Math.abs(rail.x - s.x) > across) continue;
+    if (!best || rail.d < best.d) best = rail;
+  }
+  return best;
 }
 /** How many of `gates` a grade asks for ('C' asks for none). */
 export function gatesFor(grade, gates) { const row = RULES.grades.find(([g]) => g === grade); return row ? Math.ceil(row[2] * gates - 1e-9) : 0; }
@@ -74,7 +115,8 @@ function crossing(path, d) {
 
 export function createGame(course, { best = null, testMode = false } = {}) {
   const checkpoints = course.checkpoints || [];
-  const emptyFlight = () => ({ points: 0, links: 0, flips: 0, spins: 0, grabs: 0, grabMask: 0 });
+  // links: tricks still in the air (the chain cannot bank under them); comboLinks: those of them that raised the combo
+  const emptyFlight = () => ({ points: 0, links: 0, comboLinks: 0, flips: 0, spins: 0, grabs: 0, grabMask: 0 });
   const emptyChain = () => ({ combo: 0, chainPoints: 0, chainTime: 0, chainSkill: 0, chainBestTrick: null, flight: emptyFlight() });
   let invincible = false;
   const initialRun = () => ({
@@ -118,19 +160,26 @@ export function createGame(course, { best = null, testMode = false } = {}) {
   g.nearestGate = () => { const q = nextGate(course, g.skier.d); return q ? q.d : Infinity; };
   g.nearestRamp = () => { const q = nextRamp(course, g.skier.d); return q ? q.d : Infinity; };
   const trackChainTrick = (name, worth) => {
-    if (g.combo && (!g.chainBestTrick || worth > g.chainBestTrick.worth)) g.chainBestTrick = { name, worth };
+    if ((g.combo || g.chainPoints) && (!g.chainBestTrick || worth > g.chainBestTrick.worth)) g.chainBestTrick = { name, worth };
   };
 
+  /**
+   * Add an action's points to the open chain. Only an action worth RULES.linkMin or more is a link: it raises the
+   * combo and re-opens the chain window. Smaller change (a flat hop, a 4 % flat-hop trick) rides along at the
+   * multiplier the chain already has. Returns whether it linked.
+   */
   function addAction(points, events, { skill = false } = {}) {
-    const before = g.mult;
+    const before = g.mult, linked = points >= RULES.linkMin;
     g.chainPoints += points;
+    if (skill) g.chainSkill += points;
+    if (!linked) return false;
     g.combo++;
     g.chainTime = RULES.comboWindow;
-    if (skill) g.chainSkill += points;
     if (g.mult > before) events.push({ type: 'combo', mult: g.mult });
+    return true;
   }
   function bank(events) {
-    if (!g.combo) return;
+    if (!g.combo && !g.chainPoints) return;
     const base = g.chainPoints, mult = g.mult, points = base * mult;
     const skill = g.chainSkill * mult;
     g.score += points;
@@ -144,8 +193,12 @@ export function createGame(course, { best = null, testMode = false } = {}) {
     Object.assign(g, emptyChain());
   }
 
-  /** Simulate dt and credit this tick's active wall time to the race clock. */
-  g.step = (dt, input = {}, clockDt = dt) => {
+  /**
+   * Simulate dt. The official race clock is simulated time: it advances by exactly the physics time stepped, never by
+   * wall time, so a slow or software-rendered frame (which steps less physics) cannot add seconds to a run.
+   */
+  g.step = (dt, input = {}) => {
+    const clockDt = dt;
     const ev = [], s = g.skier;
     if (g.phase === 'title') return ev;
     if (g.phase === 'countdown') {
@@ -169,7 +222,7 @@ export function createGame(course, { best = null, testMode = false } = {}) {
       s.turboT = PHYS.turboTime; s.speed = Math.min(PHYS.maxSpeed, s.speed + PHYS.turboKick);
       ev.push({ type: 'turbo' });
     }
-    let landing, mount, exit, crash;
+    let landing, mount, exit, crash, swap;
     const path = [];
     const physics = stepSkier(s, input, course, dt, { invincible: g.invincible, stopAtFinish: true, path });
     for (const e of physics) {
@@ -185,7 +238,7 @@ export function createGame(course, { best = null, testMode = false } = {}) {
         }
         e.points = flightValue(worth, featureFlight);
         f.points += e.points; f.links++;
-        addAction(e.points, ev, { skill: true });
+        if (addAction(e.points, ev, { skill: true })) f.comboLinks++;
       } else if (e.type === 'land') {
         landing = e;
         const f = g.flight;
@@ -206,6 +259,10 @@ export function createGame(course, { best = null, testMode = false } = {}) {
         exit = e;
         e.points = e.timed ? RULES.timedPopPoints : 0;
         if (e.timed) addAction(e.points, ev, { skill: true });
+      } else if (e.type === 'railswitch') {
+        // Active grinding: the first few stance switches on a rail each pay and link. More are free style.
+        swap = e; e.points = e.n <= RULES.switchMax ? RULES.switchPoints : 0;
+        if (e.points) addAction(e.points, ev, { skill: true });
       } else if (e.type === 'crash') {
         crash = e; // Settle any lines crossed before the impact first.
         continue;
@@ -284,6 +341,7 @@ export function createGame(course, { best = null, testMode = false } = {}) {
       if (clean) g.grinds++;
       else mount.points = 0;
     }
+    if (swap && !clean) swap.points = 0;
     if (exit) {
       exit.boosted = clean && exit.timed;
       if (exit.boosted) boostSkier(s, PHYS.railKick);
@@ -291,7 +349,10 @@ export function createGame(course, { best = null, testMode = false } = {}) {
       else exit.points = 0;
     }
     const unresolvedRide = s.rail || (s.airborne && s.fromRail);
-    if ((landing && !landing.onRail) || (!g.flight.links && !unresolvedRide && g.chainTime <= 0)) bank(ev);
+    // A deliberate flight (a pop, a rail exit) banks the chain when it lands. Rolling off a lip or a drop without a
+    // pop is not a move: it neither links nor banks, so a clean gate-only line stays one chain over the kickers.
+    const settles = landing && !landing.onRail && (landing.popped || landing.fromRail);
+    if (settles || (!g.flight.links && !unresolvedRide && g.chainTime <= 0)) bank(ev);
     while (g.checkpointIndex < checkpoints.length && checkpoints[g.checkpointIndex].d <= s.d) {
       const cp = checkpoints[g.checkpointIndex++];
       const time = g.time - clockDt * (1 - crossing(path, cp.d).t);
@@ -310,7 +371,7 @@ export function createGame(course, { best = null, testMode = false } = {}) {
         // An unfinished trick cannot bank. Keep earlier gate and grind actions.
         g.chainPoints -= g.flight.points;
         g.chainSkill -= g.flight.points;
-        g.combo -= g.flight.links;
+        g.combo -= g.flight.comboLinks;
         g.flight = emptyFlight();
         resetTricks(s);
       }

@@ -22,6 +22,7 @@ export const EVENT_SOUNDS = {
   jump: [['hop']],
   'jump:ramp': [['whoosh', 1]],
   grind: [['railTap']],
+  railswitch: [['railTap'], ['swish']],
   railpop: [['snap'], ['whoosh', 1.3]],
   flip: [['swish']],
   spin: [['swish']],

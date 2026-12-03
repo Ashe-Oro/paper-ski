@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Paper Ski</title>
+<meta name="version" content="1.7.0">
 <link rel="icon" href="data:,">
 <!-- the printed art the world folds into its cards (src/art.js): fetched alongside the script (CORS mode, as three's loader asks) -->
 <link rel="preload" as="image" type="image/webp" crossorigin="anonymous" href="/art/sky-alpine-range.webp">
@@ -35,9 +36,14 @@
   #sector .sector-number, #sector .split { font-size: max(9px, 0.63em); letter-spacing: 0.1em; line-height: 1.2; color: #274f9e; }
   #sector .sector-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.7em; }
   #sector .distance, #sector .pop-cue { font: bold max(9px, 0.65em) var(--font); color: #493426; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #sector .pop-cue { color: #8b3215; }
+  #sector .pop-cue { color: #8b3215; white-space: normal; line-height: 1.25; }
   #guard { min-width: 10em; border: 0; padding: 0.5em 0.7em; font: bold 0.8em var(--display); }
   #guard i { display: block; margin-top: 0.3em; height: 0.28em; background: #a3271e; transform-origin: left; }
+  /* a tapped hold key: "Hold R to restart" / "Hold Esc for menu", where the hold bar would have been */
+  #toast { border: 0; border-left: 0.3em solid #a3271e; padding: 0.42em 0.8em; font: bold 0.9em var(--display); letter-spacing: 0.03em; color: #4a2f1f; background-color: #ffe9a8; white-space: nowrap; transform-origin: 0 50%; rotate: -1deg; }
+  #toast.in { animation: toast-in 0.22s cubic-bezier(0.3, 1.7, 0.5, 1) both; } @keyframes toast-in { from { transform: scale(0.6) rotate(-6deg); } to { transform: none; } }
+  #sector .pop-cue.rail { color: #fff8e6; background: #176456; padding: 0.22em 0.5em; justify-self: start; letter-spacing: 0.04em; animation: cue-nod 0.5s steps(2) infinite alternate; }
+  @keyframes cue-nod { from { translate: 0 0; } to { translate: 0.18em 0; } }
   #sector b { font-family: var(--display); font-size: 0.96em; line-height: 1.05; }
   #sector .route-strip { position: relative; height: max(4px, 0.32em); background: #c7bca5; }
   #sector .covered { display: block; height: 100%; width: 0; background: #274f9e; }
@@ -142,6 +148,14 @@
   #flash.on i { animation: shard 0.17s cubic-bezier(0.5, 0, 0.9, 0.5) both; } #flash.hold i { animation-play-state: paused; }
   @keyframes shard { 0%, 10% { transform: none; } 100% { transform: translate(var(--dx), var(--dy)); } }
   #hud[data-phase="title"] .tag, #hud[data-phase="finished"] .tag { visibility: hidden; }
+  /* A card owns the screen. While the PAPER SKI title card or the finish card is open (and while one is still folding
+     away into the countdown), no gameplay HUD is drawn at all: not the clock, not the speed, not a callout, not a hint.
+     hud.js sets data-card; a card left straight for live play is cut (no fold), so the two can never be stacked. */
+  #hud[data-card="title"] :is(.race-left, .stack, #turbo, #lowstack, #hero, #gate-arrow, #count, #flash),
+  #hud[data-card="title"] :is(.race-left, .stack, #turbo, #lowstack, #hero, #gate-arrow, #count, #flash) *,
+  #hud[data-card="finish"] :is(.race-left, .stack, #turbo, #lowstack, #hero, #gate-arrow, #count, #flash),
+  #hud[data-card="finish"] :is(.race-left, .stack, #turbo, #lowstack, #hero, #gate-arrow, #count, #flash) * { visibility: hidden !important; }
+  .sheet.cut { transition: none !important; }
   #mute { position: absolute; left: 1em; bottom: 1em; font-size: 0.8em; display: none; visibility: visible !important; } #mute.show { display: flex; }
 
   .sheet { position: absolute; left: 50%; top: 50%; width: min(34em, 92vw); padding: 1.3em 1.6em 1.1em; text-align: center;
@@ -180,7 +194,8 @@
   .keys { display: grid; grid-template-columns: auto auto; gap: 0.32em 1.6em; justify-content: center; text-align: left; font-size: 0.86em; margin-bottom: 0.6em; }
   .keys div { display: flex; align-items: center; gap: 0.3em; } .keys span { margin-left: 0.35em; margin-right: 0.5em; color: #5a3d2c; } .keys .span { grid-column: 1 / 3; justify-content: center; } .keys b { font-family: var(--display); font-size: 0.82em; color: var(--blue); margin-right: 0.4em; }
   kbd { font: inherit; display: inline-block; min-width: 1.9em; padding: 0.12em 0.4em; text-align: center; background: #fffaf0; border: 0.12em solid #6a4a34; box-shadow: 0.12em 0.16em 0 var(--shadow); color: #5a3d2c; }
-  kbd.wide { min-width: 5.4em; }
+  kbd.wide { min-width: 5.4em; } kbd.esc { min-width: 2.9em; }
+  .keys .holds { padding-top: 0.15em; } .keys .holds b { color: var(--red); margin-left: 0.5em; margin-right: 0.3em; }
   .go { margin: 0.4em 0 0.3em; font-family: var(--display); font-size: 1.25em; color: var(--red); animation: nod 1.2s ease-in-out infinite; }
   .tiny { margin: 0.2em 0 0; font-size: 0.72em; color: #8a6a54; }
   @keyframes nod { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1.2deg); } }

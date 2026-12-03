@@ -3,6 +3,14 @@
 // Tuck cuts drag, snowplow brakes. Space charges on approach and pops at the lip.
 import { centreX, featureHeight, snowContact, snowLegEnds, rampAt, rampSideExit, railX, cellOf, obstacleContact, pisteEdgeContact, pisteX, pointOnLeg, HALF_W, FINISH_HALF } from './course.js';
 
+/**
+ * v1.7.0: every launch leaves the snow with sqrt(1/2) of its v1.6 vertical speed, so every jump is HALF as high and
+ * stays up 71 % as long. Everything measured in seconds of air (spin and flip rates, the grab hold, the big-air mark,
+ * the air-time points) is scaled by the same factor, so a jump still fits the same tricks and pays the same points.
+ * Rail decks are half as high for the same reason (course.js).
+ */
+export const AIR_SCALE = Math.SQRT1_2;
+
 export const PHYS = {
   pull: 9.0,            // acceleration down the fall line (m/s^2): up to speed in a couple of seconds
   drag1: 0.15, drag2: 0.01704,       // normal stance: terminal 19 m/s (reads ~82 km/h on the HUD)
@@ -12,22 +20,24 @@ export const PHYS = {
   maxHeading: 0.62,     // radians off the fall line at full steer
   headingRate: 5.2, steerRate: 12, airSteer: 0.2, trickStraighten: 0.3,   // trick air: Left / Right spin, the flight squares up to the fall line
   gravity: 13,          // in the air, relative to the slope
-  jump: 5.8, chargeTime: 0.5, chargePop: 1.3,
-  rampPop: 10.5, popSpeed: 0.04, popTurbo: 0.7, lipWindow: 3.5, coastPop: 1.1,
+  jump: 4.1, chargeTime: 0.5, chargePop: 0.92,   // v1.6: 5.8 and 1.3 (x sqrt 1/2: half the height)
+  rampPop: 7.42, popSpeed: 0.0283, popTurbo: 0.495, lipWindow: 3.5, coastPop: 0.78,   // v1.6: 10.5, 0.04, 0.7, 1.1
   coyote: 0.2,          // a deliberate pop still works just after rolling over a lip
-  spinRate: Math.PI * 2 / 0.78, spinAccel: 26, spinTuck: 1.32,   // tucking in the air spins faster (a 1080 needs it)   // the air trick: hold Left / Right to spin, about 0.8 s a turn
-  spinSnap: 0.3,        // seconds before touchdown the spin stops listening and squares up for the landing
-  spinSafe: 1.20,       // within 69 degrees of straight or switch is landable
-  flipTime: 0.62, flipSafe: 1.05,   // a committed front flip, with 60 degrees of landing forgiveness
-  railReach: 0.78, railPop: 5.8, railPopWindow: 0.35,
+  spinRate: Math.PI * 2 / 0.55, spinAccel: 52, spinTuck: 1.32,   // the air trick: hold Left / Right to spin, about 0.55 s a turn (0.78 s before the lower jumps); tucking spins faster (a 1080 needs it)
+  spinSnap: 0.21,       // seconds before touchdown a RELEASED, already landable spin is trimmed square (cosmetic only)
+  spinSafe: 1.20,       // within 69 degrees of straight or switch is landable; the trim never rescues anything outside it
+  flipTime: 0.44, flipSafe: 1.05,   // a committed front flip, with 60 degrees of landing forgiveness
+  railReach: 1.5, railPop: 4.1, railPopWindow: 0.35,   // a jumped, descending skier within 1.5 m of the deck line catches it
+  switchGap: 0.18,      // seconds between two stance switches on one rail (each needs a fresh Left / Right press)
   railKick: 5.8, trickKick: 4.5, boostTime: 0.85, maxSpeed: 53,
   edgeArm: 0.34, edgeWindow: 0.7, edgeBleed: 0.05, edgeMinSpeed: 8,   // snapping from one hard carve to the other: the edges bite
   turboPush: 10.5, turboKick: 8, turboTime: 3.0,   // a sharp 35 km/h lunge, then a sustained ~205 km/h turbo tuck
   airPull: 0.25, airDrag: 0.06,   // in the air: a share of the pull, a little drag (a flight holds its speed, it does not add much)
   softDrag: 0.8,       // per metre off the piste
-  crashTime: 1.25, invulnTime: 1.6, recoverSpeed: 5,
-  minAir: 0.12,         // a hop shorter than this never counts as air
-  grabHold: 0.3,        // seconds an explicit grab must be held to count
+  crashTime: 1.5, invulnTime: 1.6, recoverSpeed: 5,   // a bail: tumble, sprawl on the snow, get up (bail.js), then ski on from a crawl
+  crashKeep: 0.4, crashStop: 2, crashDrag: 4,           // the share of speed kept at the impact, then a slide that comes to rest inside the bail
+  minAir: 0.085,        // a hop shorter than this never counts as air
+  grabHold: 0.21, grabLand: 0.12,       // seconds an explicit grab must be held to count
 };
 
 /** What the HUD speedometer reads for a speed in m/s: arcade km/h (a little generous, like every arcade racer). */
@@ -37,15 +47,22 @@ export const kmh = (v) => Math.round(v * KMH);
 export function createSkier(d = 0, x = centreX(d)) {
   return { x, d, speed: 0, heading: 0, steer: 0, tuck: false, brake: false,
     air: 0, vy: 0, ground: 0, groundVy: 0, airborne: false, airTime: 0, offRamp: false, popped: false, fromRail: false,
-    crashT: 0, invuln: 0, spin: 0, turboT: 0,
+    crashT: 0, crashSide: 1, invuln: 0, spin: 0, turboT: 0,
     spinA: 0, spinV: 0, spinProgress: 0, spins: 0, lipT: 9, edgeSide: 0, edgeT: 9,
     charging: false, jumpCharge: 0, lipRamp: null, lipImpulse: 0, lipFlip: false,
     grab: '', grabT: 0, grabMask: 0, grabs: 0, flipA: 0, flipActive: false, flips: 0,
-    rail: null, lastRail: null, railOffset: 0, grindName: '', grindDistance: 0, boostT: 0 };
+    rail: null, lastRail: null, railOffset: 0, grindName: '', grindDistance: 0, boostT: 0,
+    railStance: 0, railFace: 1, railSteer: 0, railSwitches: 0, switchT: 0 };
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const TURN = Math.PI * 2;
+
+/** The name of a grind: stance 0 rides along the rail, stance 1 slides across it. */
+export function grindNameFor(rail, stance) {
+  if (rail.kind === 'log') return stance ? 'LOG SLIDE' : 'LOG RIDE';
+  return stance ? 'BOARDSLIDE' : '50-50';
+}
 
 export function boostSkier(s, kick) {
   s.speed = Math.min(PHYS.maxSpeed, s.speed + kick);
@@ -107,7 +124,7 @@ function tryFlip(s, input, course, dt, ev, airDt = 0) {
  * opts: invincible, stopAtFinish, stopAtTouchdown (flip forecast), coast (snowplow after the finish), path (optional output
  * array of { d, x, height, t } points; t is the elapsed fraction of the tick,
  * piste and snow describe lateral and height constraints on the incoming leg).
- * Left / Right spin during deliberate air, E grabs, Q starts a forward flip.
+ * Left / Right spin during popped air, E grabs, Q starts a forward flip.
  */
 export function stepSkier(s, input, course, dt, opts = {}) {
   const ev = [], P = PHYS;
@@ -124,11 +141,26 @@ export function stepSkier(s, input, course, dt, opts = {}) {
   // heading follows the steering (weakly in the air), speed follows the slope
   const trickAir = s.airborne && (s.popped || s.fromRail);
   const authority = s.airborne ? (trickAir ? P.trickStraighten : P.airSteer) : 1;
-  // A popped trick flies straight. On a natural lip or rail exit the player can still aim the landing.
+  // A popped trick flies straight (Left / Right spin it). On a natural lip or an un-popped rail roll-off
+  // Left / Right never spin: the player aims the landing instead.
   const steerShare = trickAir ? (s.popped ? 0 : 0.48) : 1;
   const target = crashed ? s.heading : s.steer * P.maxHeading * steerShare;
   s.heading += (target - s.heading) * (1 - Math.exp(-dt * P.headingRate * authority));
   if (s.rail) s.heading = Math.atan2(s.rail.endX - s.rail.x, s.rail.len);
+  // Active grinding: every fresh Left / Right press on a rail switches the stance (along the rail <-> across it).
+  // A key still held from the flight in does not count, and two switches are at least switchGap apart.
+  if (s.rail && !crashed && !opts.coast) {
+    const press = Math.abs(steerIn) > 0.5 ? Math.sign(steerIn) : 0;
+    s.switchT += dt;
+    if (press !== s.railSteer && (!press || s.switchT >= P.switchGap)) {
+      s.railSteer = press;
+      if (press) {
+        s.railStance = s.railStance ? 0 : 1; s.railFace = press; s.switchT = 0; s.railSwitches++;
+        s.grindName = grindNameFor(s.rail, s.railStance);
+        ev.push({ type: 'railswitch', rail: s.rail, name: s.grindName, n: s.railSwitches, dir: press });
+      }
+    }
+  }
   // edge grip: snapping from a hard carve one way to a hard carve the other bites (a short speed bleed, an event)
   s.edgeT += dt;
   if (!s.airborne && !s.rail && !crashed && Math.abs(s.heading) > P.edgeArm) {
@@ -138,7 +170,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
   } else if (s.airborne || crashed) s.edgeSide = 0;
   const u = Math.abs(s.x - centreX(s.d)), soft = Math.max(0, u - HALF_W);
   let a;
-  if (crashed) a = -s.speed * 3.2;
+  if (crashed) a = -(P.crashStop + P.crashDrag * s.speed);   // the bail slides to a stop
   else if (s.airborne) a = P.pull * P.airPull * Math.cos(s.heading) - P.airDrag * s.speed;
   else {
     const turbo = s.turboT > 0, slick = tuck || turbo;
@@ -255,14 +287,16 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     s.ground = !obstacle && incoming ? incoming.h : featureHeight(course, s.d, s.x);
     s.air = obstacle ? Math.max(0, point.height - s.ground) : 0;
     s.airborne = s.air > 0;
-    s.crashT = P.crashTime; s.spin = 0; s.speed *= 0.55; s.tuck = s.brake = false; s.turboT = s.boostT = 0;
+    // which way the bail cartwheels: away from what was hit, or the way the sideways skis were pointing
+    s.crashSide = (obstacle ? Math.sign(s.x - obstacle.x) : Math.sign(Math.sin(s.spinA))) || 1;
+    s.crashT = P.crashTime; s.spin = 0; s.speed *= P.crashKeep; s.tuck = s.brake = false; s.turboT = s.boostT = 0;
     if (s.rail) s.lastRail = s.rail;
-    s.rail = null; s.grindName = '';
+    s.rail = null; s.grindName = ''; s.railStance = 0;
     resetTricks(s);
     cancelJump(s); s.popped = false; s.fromRail = false;
     ev.push(obstacle ? { type: 'crash', obstacle, cause: `${obstacle.kind === 'net' ? 'FENCE' : obstacle.kind.toUpperCase()} HIT` }
       : { type: 'crash', obstacle: null, wipeout: true, cause: 'BAD LANDING' });
-    return ev.filter(e => e.type !== 'land' && e.type !== 'grind');
+    return ev.filter(e => e.type !== 'land' && e.type !== 'grind' && e.type !== 'railswitch');
   }
   s.invuln = Math.max(0, s.invuln - dt);
 
@@ -323,7 +357,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     }
     const timed = manualPop && tip - point.d <= Math.max(2, s.speed * P.railPopWindow);
     ev.push({ type: 'railpop', rail, name: s.grindName, distance: s.grindDistance, timed });
-    s.lastRail = rail; s.rail = null; s.grindName = '';
+    s.lastRail = rail; s.rail = null; s.grindName = ''; s.railStance = 0;
     const slope = (rail.endX - rail.x) / rail.len;
     s.heading = Math.atan(slope);
     setFreePath(point.x + (endD - point.d) * slope);
@@ -360,7 +394,7 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     if (obstacle) return crash();
     const tLand = (s.vy + Math.sqrt(Math.max(0, s.vy * s.vy + 2 * P.gravity * Math.max(0, s.air)))) / P.gravity;
     const doingTricks = (s.popped || s.fromRail) && !crashed && !opts.coast;
-    const grab = doingTricks && input.grab && tLand > 0.17 ? (input.grab === 'tail' ? 'tail' : 'mute') : '';
+    const grab = doingTricks && input.grab && tLand > P.grabLand ? (input.grab === 'tail' ? 'tail' : 'mute') : '';
     if (grab !== s.grab) { s.grab = grab; s.grabT = 0; }
     else if (grab) {
       s.grabT += airDt;
@@ -376,7 +410,10 @@ export function stepSkier(s, input, course, dt, opts = {}) {
       s.flipA = Math.min(end, s.flipA + TURN * airDt / P.flipTime);
       if (s.flipA >= end) { s.flips++; s.flipActive = false; ev.push({ type: 'flip', n: s.flips }); }
     }
-    if (doingTricks && Math.abs(steerIn) > 0.3 && tLand > P.spinSnap) {
+    // A held spin is the player's all the way to the snow: it keeps turning and lands at whatever angle it has.
+    // Only a POPPED flight spins. Rolling off a rail end without a pop is a 0.23-0.30 s drop from the deck: too short
+    // to bring any spin round, so there Left / Right only aims the landing (steerShare above) and the skis stay square.
+    if (doingTricks && s.popped && Math.abs(steerIn) > 0.3) {
       const want = Math.sign(steerIn) * P.spinRate * (tuck ? P.spinTuck : 1);
       // The opposite edge checks the current rotation quickly. A reversal
       // cannot coast through and claim the last few degrees of a turn.
@@ -393,13 +430,14 @@ export function stepSkier(s, input, course, dt, opts = {}) {
     } else {
       s.spinV = 0;
       if (tLand <= P.spinSnap) {
-        // Square up forward or switch. Landing assistance never earns degrees of spin.
+        // A released spin that is already landable is trimmed square, forward or switch. The trim earns no degrees
+        // of spin and never touches a spin past the landable angle: a broadside landing stays broadside and bails.
         const goal = Math.round(s.spinA / Math.PI) * Math.PI;
-        s.spinA += clamp(goal - s.spinA, -P.spinRate * airDt, P.spinRate * airDt);
+        if (Math.abs(goal - s.spinA) <= P.spinSafe) s.spinA += clamp(goal - s.spinA, -P.spinRate * airDt, P.spinRate * airDt);
       }
     }
     if (touchdown) {
-      const boardslide = incoming && Math.abs(Math.sin(s.spinA)) > 0.65;
+      const spinAtContact = s.spinA, boardslide = incoming && Math.abs(Math.sin(s.spinA)) > 0.65;
       // The skis absorb the vertical impact and carry their downhill speed through contact.
       s.air = 0; s.vy = 0; s.airborne = false; s.groundVy = 0;
       if (!crashed) {
@@ -421,7 +459,11 @@ export function stepSkier(s, input, course, dt, opts = {}) {
         edge = null; piste = null;
         s.rail = incoming; s.grindDistance = 0;
         s.railOffset = point.x - railX(incoming, point.d);
-        s.grindName = incoming.kind === 'log' ? 'LOG RIDE' : boardslide ? 'BOARDSLIDE' : '50-50';
+        // The stance of the arrival is where the grind starts (a log is always mounted riding along it).
+        // A fresh Left / Right press switches it from there.
+        s.railStance = boardslide && incoming.kind !== 'log' ? 1 : 0; s.railFace = Math.sign(Math.sin(spinAtContact)) || 1;
+        s.railSteer = Math.abs(steerIn) > 0.5 ? Math.sign(steerIn) : 0; s.railSwitches = 0; s.switchT = 0;
+        s.grindName = grindNameFor(incoming, s.railStance);
         ev.push({ type: 'grind', rail: incoming, name: s.grindName });
       }
       if (opts.stopAtTouchdown) return ev;
@@ -456,16 +498,17 @@ export const FLIP_POINTS = 400;   // per forward flip landed
 export const GRAB_POINTS = 200;   // per grab held and landed
 /** A flat hop earns 4% of the points for the same move off a kicker or rail. */
 export const flightValue = (points, feature) => feature ? points : Math.round(points * 0.04);
-export const BIG_AIR_TIME = 1.5; // longer than a fully charged jump on level snow
+export const BIG_AIR_TIME = 1.06; // longer than a fully charged jump on level snow (0.77 s)
+export const MIN_AIR_POINTS = 0.32; // seconds of air before a popped flight pays anything
 
 export function landingPoints({ airTime, ramp, popped, fromRail }) {
-  if (!popped || airTime < 0.45) return 0;
-  const base = Math.round(airTime * 10) * 10;
+  if (!popped || airTime < MIN_AIR_POINTS) return 0;
+  const base = Math.round(airTime / AIR_SCALE * 10) * 10;   // the same points as the v1.6 flight this one replaces
   return flightValue(ramp ? base * 2 + 50 : base, ramp || fromRail || airTime >= BIG_AIR_TIME);
 }
 
 export function airPoints(airTime, ramp, popped, spins = 0, grabs = 0, flips = 0) {
-  if (airTime < 0.45 || (!popped && !spins && !grabs && !flips)) return 0;
+  if (airTime < MIN_AIR_POINTS || (!popped && !spins && !grabs && !flips)) return 0;
   return landingPoints({ airTime, ramp, popped }) + flightValue(trickPoints(spins) + GRAB_POINTS * grabs + FLIP_POINTS * flips, ramp || airTime >= BIG_AIR_TIME);
 }
 /** What the callout card says for a grab. */

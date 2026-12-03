@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { burstShards, posterLayout, POSTER_CROP } from './hud.js';
+import { readFileSync } from 'node:fs';
+import { burstShards, posterLayout, POSTER_CROP, hudLayers, cardExit, actionCue, CARD_FOLD_MS } from './hud.js';
 import { THEMES, themeFor } from './themes.js';
 import { RUNS } from './game/runs.js';
 import { contrast } from './callouts.js';
@@ -95,5 +96,48 @@ describe('the key-art poster on the title screen (posterLayout)', () => {
   it('stays off when there is no room for a readable print', () => {
     expect(posterLayout({ W: 700, H: 400, sheet: { w: 600, h: 380 } }).mode).toBe('');   // a narrow gutter
     expect(posterLayout({ W: 390, H: 600, sheet: { w: 359, h: 420 } }).mode).toBe('');   // a short portrait screen
+  });
+});
+
+describe('a card owns the screen (v1.7.0): the title card is never stacked on the gameplay HUD', () => {
+  it('the title and finish cards hide the gameplay HUD; the countdown, the run and a crash show it and no card', () => {
+    expect(hudLayers('title')).toEqual({ card: 'title', gameplay: false });
+    expect(hudLayers('finished')).toEqual({ card: 'finish', gameplay: false });
+    for (const phase of ['countdown', 'run', 'crashed']) expect(hudLayers(phase)).toEqual({ card: '', gameplay: true });
+    expect(hudLayers(undefined)).toEqual({ card: '', gameplay: false });
+  });
+  it('a card folds away into the countdown, and is cut at once when play is entered directly (a landing, a crash, a finish)', () => {
+    expect(cardExit('title', 'countdown')).toBe('fold'); expect(cardExit('finished', 'countdown')).toBe('fold');
+    for (const live of ['run', 'crashed']) { expect(cardExit('title', live)).toBe('cut'); expect(cardExit('finished', live)).toBe('cut'); }
+    expect(cardExit('title', 'finished')).toBe(''); expect(cardExit('finished', 'title')).toBe('');   // one card takes the other's place
+    for (const from of [undefined, 'countdown', 'run', 'crashed']) for (const to of ['title', 'countdown', 'run', 'crashed', 'finished']) expect(cardExit(from, to)).toBe('');
+    expect(CARD_FOLD_MS).toBeGreaterThanOrEqual(300);   // not shorter than the sheet's own fold (0.3 s in index.html)
+  });
+  it('the stylesheet hides every gameplay piece under an open card, and a cut card has no fold-out transition', () => {
+    const css = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const pieces = ':is(.race-left, .stack, #turbo, #lowstack, #hero, #gate-arrow, #count, #flash)';
+    for (const card of ['title', 'finish']) {
+      expect(css).toContain(`#hud[data-card="${card}"] ${pieces},`);
+      expect(css).toContain(`#hud[data-card="${card}"] ${pieces} *`);
+    }
+    expect(css).toMatch(/#hud\[data-card="finish"\][^{]*\* \{ visibility: hidden !important; \}/);
+    expect(css).toContain('.sheet.cut { transition: none !important; }');
+    expect(css).toMatch(/\.sheet \{[^}]*transition: transform 0\.3s ease-in, visibility 0s 0\.3s;/);
+    // no blur anywhere in the page's styles
+    expect(css).not.toMatch(/blur\(|backdrop-filter/);
+  });
+  it('the sector card says what can be done now: the rail ahead, the stance switch, the charge, the finish flags', () => {
+    expect(actionCue()).toBe('');
+    expect(actionCue({ railAhead: true })).toBe('RAIL AHEAD · SPACE JUMPS ON');
+    expect(actionCue({ railAhead: true, mobile: true })).toBe('RAIL AHEAD · JUMP ON');
+    expect(actionCue({ onRail: true })).toBe('A / D SWITCH · POP NEAR END');
+    expect(actionCue({ onRail: true, mobile: true })).toBe('◀ ▶ SWITCH · POP NEAR END');
+    expect(actionCue({ charging: true, charge: 0.5, railAhead: true })).toBe('POP CHARGE  50%');
+    expect(actionCue({ wideFinish: true, onRail: true })).toBe('STEER BETWEEN FINISH FLAGS');
+  });
+  it('the title card lists Shift, hold R and hold Esc as keys', () => {
+    const hud = readFileSync(new URL('./hud.js', import.meta.url), 'utf8');
+    expect(hud).toMatch(/<kbd class="wide">SHIFT<\/kbd><span>turbo<\/span> <b>HOLD<\/b> <kbd>R<\/kbd><span>restart<\/span> <b>HOLD<\/b> <kbd class="esc">ESC<\/kbd><span>menu<\/span>/);
+    expect(hud).toMatch(/ON A RAIL/);
   });
 });

@@ -113,7 +113,7 @@ export function generateCourse(rawSeed = 1) {
     const zone = zoneAt(rd).id, choices = railKinds[zone];
     const index = (rails.length + seed % choices.length) % choices.length;
     const kind = zone === 'park' && line === 'main' ? 'origami' : choices[index];
-    const h = { log: 0.68, origami: 0.85, fence: 1.0, bridge: 1.15 }[kind];
+    const h = { log: 0.34, origami: 0.43, fence: 0.5, bridge: 0.58 }[kind];   // half the v1.6 decks: a tapped hop (0.65 m) still clears every one
     const rail = { kind, d: rd, x, len, endX, h, line };
     rails.push(rail);
     return rail;

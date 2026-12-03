@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { paperMaterial } from './papercraft/lib/paperkit-3d.js';
 import { SLOPE } from './game/course.js';
+import { PHYS } from './game/physics.js';
+import { bailPose } from './game/bail.js';
 
 const SLOPE_A = Math.atan(SLOPE);
 const C = { jacket: '#3f6fc4', pants: '#2e3f73', helmet: '#efe6d2', goggles: '#3a3340', scarf: '#d6453a', mitt: '#4a4650', boot: '#3a3340', ski: '#d6453a', pole: '#b98d54' };
@@ -310,7 +312,7 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   const pose = { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, bob: 0, trick: 0, spin: 0, edge: 0, fan: 0, mute: 0, tail: 0 };
   const P = { hip: new THREE.Vector3(), neck: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), k: new THREE.Vector3(), hand: new THREE.Vector3(), tip: new THREE.Vector3() };
   const worldPos = new THREE.Vector3();
-  let sprayT = 0, grindBits = 0, slideAngle = 0;
+  let sprayT = 0, grindBits = 0, slideAngle = 0, railHop = 0, bailNow = null;
   const sparks = ['#ffbf32', '#ffdf85', '#f27539', '#fff9da'];
   const woodChips = ['#b86c3b', '#f5bd72', '#fff3cd', '#f5f2fc'];
 
@@ -334,12 +336,20 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     worldPos.set(s.x, y + s.air, -s.d);
     root.position.copy(worldPos);
     root.rotation.set(-SLOPE_A * (s.airborne ? 0.4 : 1), -s.heading, 0, 'YXZ');
-    tumble.rotation.x = crashed ? -s.spin * 9.5 : 0.16 * pose.mute - 0.42 * pose.tail;
-    slideAngle += ((s.rail && s.grindName === 'BOARDSLIDE' ? 1.32 : 0) - slideAngle) * k(18);
+    // The bail (game/bail.js): the whole crash time is one visible fall. The body cartwheels head over heels about
+    // its middle and bounces down the hill, lies sprawled face down on the snow with skis and poles thrown wide, then
+    // gets back up onto the skis. Nothing here is hidden behind the hit: the skier does not ski on through a crash.
+    const bail = bailNow = crashed ? bailPose(1 - s.crashT / PHYS.crashTime, s.crashSide || 1) : null;
+    const splay = bail ? bail.splay : 0;
+    tumble.rotation.x = 0.16 * pose.mute - 0.42 * pose.tail;
+    // Active grinding: across the rail (a boardslide, a log slide) the skis swing a quarter turn to the side pressed.
+    slideAngle += ((s.rail && s.railStance ? 1.32 * (s.railFace || 1) : 0) - slideAngle) * k(18);
+    railHop = Math.max(0, railHop - dt * 4.5);
     tumble.rotation.y = -pose.spin + slideAngle;
-    flipPivot.rotation.x = s.airborne && !crashed ? -s.flipA : 0;
-    tumble.rotation.z = Math.sin(pose.spin) * 0.22 * pose.trick;   // a little off-axis: it reads as a thrown spin, not a turntable
-    tumble.position.y = crashed ? 0.55 + Math.abs(Math.sin(s.spin * 9.5)) * 0.25 : 0;
+    flipPivot.rotation.x = bail ? bail.pitch : s.airborne ? -s.flipA : 0;
+    tumble.rotation.z = bail ? bail.roll : Math.sin(pose.spin) * 0.22 * pose.trick;   // a little off-axis: it reads as a thrown spin, not a turntable
+    // the body turns about its middle (0.64 m up): lower it as it goes flat so a sprawled skier lies ON the snow
+    tumble.position.y = bail ? flipPivot.position.y * (Math.abs(Math.cos(bail.pitch)) - 1) + bail.lift : Math.sin(Math.PI * railHop) * 0.16;
     lean.rotation.z = -s.heading * 0.78 * (s.airborne ? 0.4 : 1) + (idle ? Math.sin(time * 1.4) * 0.015 : 0);
     const { tuck, brake, air, trick, mute, tail } = pose, grabK = Math.max(mute, tail);
     const breathe = idle ? Math.sin(time * 2.1) * 0.012 : 0;
@@ -356,7 +366,8 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       // snowplough: tips together; plain air: a little spread; trick air: the skis cross in an X (one over the other)
       const plow = 0.3 * brake * sd + 0.42 * air * (1 - trick) * sd + 0.6 * trick * sd * (1 - 0.7 * grabK);
       const footX = sd * (0.17 + 0.1 * brake - 0.05 * trick), footY = (i ? 0.07 : 0) * air + trick * (i ? 0.2 : 0.11) + 0.1 * mute + 0.16 * tail, footZ = -0.1 * trick - 0.12 * mute + 0.2 * tail;
-      skis[i].rotation.set(0.12 * air + 0.16 * trick + 0.3 * mute - 0.62 * tail, plow, sd * 0.1 * trick * (1 - grabK)); skis[i].position.set(footX, footY, footZ);
+      skis[i].rotation.set(0.12 * air + 0.16 * trick + 0.3 * mute - 0.62 * tail + (i ? 0.5 : -0.35) * splay, plow + sd * 0.95 * splay, sd * 0.1 * trick * (1 - grabK) + sd * 0.55 * splay);
+      skis[i].position.set(footX + sd * 0.16 * splay, footY, footZ);
       P.a.set(footX, 0.17 + footY, 0.02 + footZ); P.b.set(sd * 0.12, H, P.hip.z);
       const half = P.a.distanceTo(P.b) / 2, bone = 0.44, fwd = Math.sqrt(Math.max(0.0004, bone * bone - half * half));
       P.k.addVectors(P.a, P.b).multiplyScalar(0.5); P.k.z -= fwd; P.k.x += sd * 0.03 - sd * 0.08 * brake;
@@ -379,6 +390,10 @@ export function buildSkier({ scene, paper, bib = '1' }) {
       if (s.rail) {
         P.hand.x = sd * 0.8; P.hand.y = H + 0.55;
         P.tip.set(sd * 1.3, H + 0.25, 0.6);
+      }
+      if (splay > 0.001) {   // the bail: arms flung out, poles thrown wide
+        P.hand.x += sd * 0.3 * splay; P.hand.y += 0.22 * splay; P.hand.z -= 0.12 * splay;
+        P.tip.x += sd * 0.75 * splay; P.tip.y += (i ? 0.75 : 0.35) * splay; P.tip.z += (i ? -0.5 : 0.3) * splay;
       }
       seg(arms[i], sh, P.hand); mitts[i].position.copy(P.hand);
       seg(poles[i], P.hand, P.tip); baskets[i].position.copy(P.tip).lerp(P.hand, 0.08); baskets[i].quaternion.copy(poles[i].quaternion);
@@ -438,12 +453,16 @@ export function buildSkier({ scene, paper, bib = '1' }) {
     updateBits(dt, groundAt, cam);
   }
   function reset() {
-    slideAngle = grindBits = 0;
+    slideAngle = grindBits = railHop = 0; bailNow = null;
     for (const t of tracks) { t.main.reset(); t.lip.reset(); } trackDown = false; lastTrD = -1e9;
     for (const r of rings) { r.g.visible = false; r.live = false; for (const q of r.dashes) q.m.visible = false; }
     for (const b of bit) b.life = 0; for (let i = 0; i < N; i++) bits.setMatrixAt(i, ZERO); bits.instanceMatrix.needsUpdate = true;
     Object.assign(pose, { tuck: 0, brake: 0, air: 0, crash: 0, carve: 0, trick: 0, spin: 0, edge: 0, fan: 0, mute: 0, tail: 0 });
   }
+  /** A stance switch on a rail: a small hop as the skis swing round. */
+  function railKick() { railHop = 1; }
+  /** The bail on the last frame, for the checks: { stage, pitch, roll, lift, splay, y (metres the body sits above the skis' line) } or null. */
+  const bail = () => (bailNow ? { stage: bailNow.stage, pitch: +bailNow.pitch.toFixed(3), roll: +bailNow.roll.toFixed(3), lift: +bailNow.lift.toFixed(3), splay: +bailNow.splay.toFixed(3), y: +tumble.position.y.toFixed(3) } : null);
   /** An edge snap: one extra burst of the fan. */
   function edgeKick() { pose.edge = 1; }
 
@@ -452,5 +471,5 @@ export function buildSkier({ scene, paper, bib = '1' }) {
   const feet = (out) => out.copy(worldPos);
   /** The paper bits in the air on the last frame: how many, the nearest to the lens (m), the biggest as seen (radians). */
   const bitStats = () => ({ ...bitStat, near: BIT_NEAR, view: BIT_VIEW * BIT_SPAN });   // view: the cap for a plain fleck
-  return { root, update, emit, shock, ringReach, edgeKick, liftTracks, reset, worldPos, pose, headTop, feet, bitStats };
+  return { root, update, emit, shock, ringReach, edgeKick, railKick, bail, liftTracks, reset, worldPos, pose, headTop, feet, bitStats };
 }

@@ -12,7 +12,7 @@ describe('the three runs', () => {
     expect(new Set(RUNS.map((r) => r.seed)).size).toBe(3); expect(new Set(RUNS.map((r) => r.shape)).size).toBe(3);
     expect(RUNS.map((r) => r.light)).toEqual(LIGHTS);
     for (const r of RUNS) { expect(SHAPES[r.shape]).toBeTruthy(); expect(r.name.length).toBeGreaterThan(3); expect(bestKey(r.seed)).toContain(String(r.seed)); }
-    expect(bestKey(1)).toBe('paper-ski-best-v1.6-1');   // records for the full descent have their own key
+    expect(bestKey(1)).toBe('paper-ski-best-v1.7-1');   // records for the full descent have their own key
   });
   it('every run builds a valid course: gates on the piste, a clear racing line, poles off it, ramps and moguls', () => {
     for (const r of RUNS) {

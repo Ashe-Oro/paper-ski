@@ -38,6 +38,8 @@ export function contrast(a, b) { const la = luminance(a), lb = luminance(b); ret
 export function onSheet(hex, sheet = SHEET_TINT) { const s = rgb(sheet); return '#' + rgb(hex).map((v, i) => Math.round((v * s[i]) / 255).toString(16).padStart(2, '0')).join(''); }
 
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
+/** Which side of a gate the skier went by on, from a gate event's `side` (-1 | 1): 'LEFT' | 'RIGHT' | ''. */
+export const sideName = (side) => (side < 0 ? 'LEFT' : side > 0 ? 'RIGHT' : '');
 /**
  * What a run event puts on screen: { hero: { kind, text, sub } | null, chips: [{ kind, text }] }.
  * The hero card is the one big shout in the middle; points and the combo go to the small strip under the score.
@@ -48,7 +50,8 @@ export function calloutFor(e) {
     if (!e.passed) {
       const lost = e.bailed > 0 || e.broke > 0;
       const penalty = `+${e.penalty.toFixed(1)}s`;
-      out.hero = { kind: lost ? 'broken' : 'miss', text: 'MISSED GATE', sub: lost ? `${penalty} · COMBO LOST` : penalty };
+      // the card says which side the skier went by on: MISSED GATE LEFT / +2.0s
+      out.hero = { kind: lost ? 'broken' : 'miss', text: ['MISSED GATE', sideName(e.side)].filter(Boolean).join(' '), sub: lost ? `${penalty} · COMBO LOST` : penalty };
       if (lost) out.chips.push({ kind: 'bad', text: e.bailed ? `${fmt(e.bailed)} LOST` : 'COMBO LOST' });
       if (e.streak >= 2) out.chips.push({ kind: 'bad', text: `GATE x${e.streak} STREAK OVER` });
     } else {
@@ -66,6 +69,8 @@ export function calloutFor(e) {
     out.hero = { kind: 'near', text: e.thread ? 'THREADED!' : 'NEAR MISS!', sub: `+${fmt(e.points)}${e.boosted ? ' · BOOST' : ''}` }; out.chips.push({ kind: 'gold', text: `+${fmt(e.points)} ${e.thread ? 'THREADED' : 'NEAR MISS'}` });
   } else if (e.type === 'grind') {
     out.hero = { kind: 'grind', text: e.name, sub: e.points ? `GRIND · +${fmt(e.points)}` : 'GRIND' };
+  } else if (e.type === 'railswitch') {
+    out.chips.push({ kind: 'boost', text: e.points ? `+${fmt(e.points)} SWITCH · ${e.name}` : `SWITCH · ${e.name}` });
   } else if (e.type === 'railpop') {
     if (e.timed && e.points) out.chips.push({ kind: 'boost', text: `+${fmt(e.points)} TIMED POP` });
   } else if (e.type === 'flip') {

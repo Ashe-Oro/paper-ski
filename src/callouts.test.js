@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HERO, CHIP, SHEET_TINT, contrast, onSheet, calloutFor, createHeroQueue, streakText } from './callouts.js';
+import { HERO, CHIP, SHEET_TINT, contrast, onSheet, calloutFor, createHeroQueue, streakText, sideName } from './callouts.js';
 
 describe('callout cards are readable', () => {
   it('contrast maths: black on white is 21, a colour on itself is 1', () => {
@@ -47,6 +47,17 @@ describe('what each event says', () => {
     expect(HERO.broken.pri).toBeGreaterThan(HERO.turbo.pri); expect(HERO.broken.pri).toBeLessThan(HERO.crash.pri);
     const q = createHeroQueue(); q.push({ kind: 'smash', text: 'GATE SMASH!' }, 0); q.push({ kind: 'combo', text: 'COMBO x3' }, 0.02); q.push(broken.hero, 0.04);
     expect(q.tick(0.45).text).toBe('MISSED GATE');
+  });
+  it('a missed gate says which side the skier went by on: MISSED GATE LEFT +2.0s', () => {
+    const miss = (side, extra = {}) => ({ type: 'gate', passed: false, penalty: 2, gate, broke: 0, streak: 0, side, ...extra });
+    expect(calloutFor(miss(-1)).hero).toEqual({ kind: 'miss', text: 'MISSED GATE LEFT', sub: '+2.0s' });
+    expect(calloutFor(miss(1)).hero).toEqual({ kind: 'miss', text: 'MISSED GATE RIGHT', sub: '+2.0s' });
+    expect(calloutFor(miss(1, { broke: 2, bailed: 440 })).hero).toEqual({ kind: 'broken', text: 'MISSED GATE RIGHT', sub: '+2.0s · COMBO LOST' });
+    expect(sideName(0)).toBe(''); expect(sideName(undefined)).toBe('');
+  });
+  it('a stance switch on a rail goes to the strip, with its points while they last', () => {
+    expect(calloutFor({ type: 'railswitch', name: 'BOARDSLIDE', points: 75, n: 1 })).toEqual({ hero: null, chips: [{ kind: 'boost', text: '+75 SWITCH · BOARDSLIDE' }] });
+    expect(calloutFor({ type: 'railswitch', name: '50-50', points: 0, n: 4 }).chips).toEqual([{ kind: 'boost', text: 'SWITCH · 50-50' }]);
   });
   it('the gate streak rides on the gate chips and on the combo tag', () => {
     expect(calloutFor({ type: 'gate', passed: true, points: 100, streak: 1, gate }).chips).toEqual([{ kind: 'blue', text: '+100 GATE' }]);

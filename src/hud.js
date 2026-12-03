@@ -1,6 +1,6 @@
 // Paper Ski: the paper-card HUD (DOM). Time, speed, gates, score; the title card, countdown flash cards, toasts and the
 // finish sheet. Crisp offset shadows only (no blur anywhere, as the brief demands).
-import { formatTime, gatesFor, RULES } from './game/game.js';
+import { formatTime, gatesFor, gradeShortfall, railCue, RULES } from './game/game.js';
 import { kmh, PHYS } from './game/physics.js';
 import { HERO, CHIP, createHeroQueue, streakText } from './callouts.js';
 import { THEMES } from './themes.js';
@@ -41,6 +41,38 @@ export function burstShards(band = 12) {
   // the four corners: one big shard each
   for (const [cx, cy] of [[0, 0], [100, 0], [0, 100], [100, 100]]) { const sx = cx ? -1 : 1, sy = cy ? -1 : 1; push([[cx, cy], [cx + sx * band * 1.05, cy], [cx, cy + sy * band * 1.05]], -sx * band * 1.4, -sy * band * 1.4); }
   return out;
+}
+
+/**
+ * What the HUD may draw in a phase. A card that holds the middle of the frame (the PAPER SKI title / run-select card,
+ * the finish card) owns the screen: while it is open, none of the gameplay HUD (clock, speed, gates, score, combo,
+ * sector strip, turbo, callouts, hints) is drawn. { card: 'title' | 'finish' | '', gameplay: boolean }.
+ */
+export function hudLayers(phase) {
+  const card = phase === 'title' ? 'title' : phase === 'finished' ? 'finish' : '';
+  return { card, gameplay: !card && ['countdown', 'run', 'crashed'].includes(phase) };
+}
+/** How long a card takes to fold away (ms): the CSS transition of .sheet, plus a frame. */
+export const CARD_FOLD_MS = 320;
+/**
+ * How a card leaves when the phase changes: 'fold' (into the countdown: it folds away over CARD_FOLD_MS, and the
+ * gameplay HUD waits for it), 'cut' (straight into live play, as a review script or a landing-on-arrival can do: it
+ * is gone on that very frame, so a title card can never sit over a live run), or '' (no card was open, or another
+ * card takes its place).
+ */
+export function cardExit(from, to) {
+  const was = hudLayers(from).card, now = hudLayers(to);
+  if (!was || now.card) return '';
+  return to === 'countdown' ? 'fold' : 'cut';
+}
+
+/** The cue on the sector card for what the skier can do right now ('' for nothing). */
+export function actionCue({ wideFinish = false, charging = false, charge = 0, onRail = false, railAhead = false, mobile = false } = {}) {
+  if (wideFinish) return 'STEER BETWEEN FINISH FLAGS';
+  if (charging) return `POP CHARGE  ${Math.round(charge * 100)}%`;
+  if (onRail) return mobile ? '◀ ▶ SWITCH · POP NEAR END' : 'A / D SWITCH · POP NEAR END';
+  if (railAhead) return mobile ? 'RAIL AHEAD · JUMP ON' : 'RAIL AHEAD · SPACE JUMPS ON';
+  return '';
 }
 
 /** A little cut-paper picture of a run's light for its card on the run-select row (inline SVG, hard edges). */
@@ -92,6 +124,7 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
         <div class="pop-cue" hidden></div>
       </div>
       <div id="guard" class="card" hidden><span></span><i></i></div>
+      <div id="toast" class="card" hidden></div>
     </div>
     <div class="stack right">
       <div class="card tag" id="hud-speed">${ICON.speed}<b>0</b><small>km/h</small></div>
@@ -118,9 +151,11 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
         <div><kbd class="wide">${mobile ? 'JUMP' : 'SPACE'}</kbd><span>charge / pop</span></div>
         <div><kbd>▼</kbd><span>brake</span></div>
         <div class="span"><b>IN THE AIR</b> <kbd>◀</kbd><kbd>▶</kbd><span>spin</span> <kbd>${mobile ? 'FLIP' : 'Q'}</kbd><span>flip</span> <kbd>${mobile ? '▲' : 'E'}</kbd><span>grab</span></div>
+        <div class="span"><b>ON A RAIL</b> <kbd>◀</kbd><kbd>▶</kbd><span>switch stance</span> <kbd class="wide">${mobile ? 'JUMP' : 'SPACE'}</kbd><span>pop off</span></div>
+        ${mobile ? '' : '<div class="span holds" id="title-holds"><kbd class="wide">SHIFT</kbd><span>turbo</span> <b>HOLD</b> <kbd>R</kbd><span>restart</span> <b>HOLD</b> <kbd class="esc">ESC</kbd><span>menu</span></div>'}
       </div>
       <p class="go">${mobile ? 'TAP HERE TO START' : 'ENTER / SPACE / R TO START'}</p>
-      <p class="tiny">Release at the lip for big air. Jump onto rails and pop near the end.${mobile ? '' : '<br>Shift turbo · Hold R restart · Hold Esc menu · M mute'}</p>
+      <p class="tiny">Release at the lip for big air. Jump onto rails and pop near the end. A hop banks your combo.${mobile ? '' : ' M mutes.'}</p>
     </div>
     <div class="sheet" id="finish">
       <div class="logo small"><span class="ski">FINISH!</span></div>
@@ -153,7 +188,8 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
   back.addEventListener('click', () => onBack?.());
   pause.querySelector('button').addEventListener('click', () => onResume?.());
   $('#turbo-prompt').addEventListener('click', () => onTurbo?.());
-  const guard = $('#guard'), guardLabel = $('#guard span'), guardFill = $('#guard i');
+  const guard = $('#guard'), guardLabel = $('#guard span'), guardFill = $('#guard i'), toast = $('#toast');
+  let toastT = 0, railHints = 0, cardT = 0;
   const distance = $('#sector .distance'), popCue = $('#sector .pop-cue'), chain = $('#hud-combo .chain');
   const time = $('#hud-time b'), speed = $('#hud-speed b'), gates = $('#hud-gates b'), gatesOf = $('#hud-gates small'), miss = $('#hud-gates .miss'), score = $('#hud-score b');
   const title = $('#title'), finish = $('#finish'), count = $('#count'), mute = $('#mute'), gatesTag = $('#hud-gates'), speedTag = $('#hud-speed');
@@ -241,9 +277,17 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
       set(sectorName, 'zone', zone.name);
       set(distance, 'distance', `${(Math.min(s.d, g.course.length) / 1000).toFixed(1)} / ${(g.course.length / 1000).toFixed(1)} km`);
       const wideFinish = s.d >= g.course.length && g.phase === 'run';
-      const cue = wideFinish ? 'STEER BETWEEN FINISH FLAGS' : s.charging ? `POP CHARGE  ${Math.round(s.jumpCharge * 100)}%` : s.rail ? 'POP NEAR THE END' : '';
+      // the approach cue: the next rail is close ahead and lined up (rails are only mounted by jumping onto them)
+      const ahead = g.phase === 'run' ? railCue(g.course, s) : null;
+      const cue = actionCue({ wideFinish, charging: s.charging, charge: s.jumpCharge, onRail: !!s.rail, railAhead: !!ahead, mobile });
       set(popCue, 'cue', cue);
       popCue.hidden = !cue;
+      if (last.cueRail !== ahead) {
+        last.cueRail = ahead;
+        popCue.classList.toggle('rail', !!ahead);
+        // the first two rails of a session also get the how-to line above the turbo gauge
+        if (ahead && railHints < 2) { railHints++; this.hint(mobile ? 'RAIL AHEAD · JUMP ONTO IT' : 'RAIL AHEAD · SPACE TO JUMP ONTO IT', 2200); }
+      }
       const progress = Math.round(100 * Math.min(1, s.d / g.course.length));
       if (last.progress !== progress) { last.progress = progress; covered.style.width = `${progress}%`; }
       const crossing = g.splits.at(-1);
@@ -277,10 +321,22 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
       if (last.on !== on || last.full !== full) { last.on = on; last.full = full; turbo.classList.toggle('on', on); turbo.classList.toggle('full', full); prompt.classList.toggle('show', full); }
       const ph = g.phase;
       if (last.phase !== ph) {
+        // A card owns the screen while it is open (hudLayers): data-card hides every piece of the gameplay HUD. Into
+        // the countdown the card folds away first and the HUD waits for it; straight into live play it is cut on
+        // this frame, so the PAPER SKI card can never be seen stacked on a running clock, a landing or a crash.
+        const exit = cardExit(last.phase, ph), layers = hudLayers(ph), leaving = hudLayers(last.phase).card;
         last.phase = ph;
         el.dataset.phase = ph;
+        const hold = ++cardT;
+        el.dataset.card = layers.card || (exit === 'fold' ? leaving : '');
+        if (exit === 'fold') setTimeout(() => { if (hold === cardT) el.dataset.card = ''; }, CARD_FOLD_MS);
+        // live play (a run, a crash) cuts both cards outright, including one still folding away from a countdown that
+        // was skipped: whatever the route into play, no card is on screen on its first frame
+        const live = ph === 'run' || ph === 'crashed';
+        title.classList.toggle('cut', live); finish.classList.toggle('cut', live);
         title.classList.toggle('show', ph === 'title');
         finish.classList.toggle('show', ph === 'finished');
+        if (ph === 'title' || ph === 'finished' || ph === 'countdown') { toast.hidden = true; toastT++; }
         if (ph !== 'countdown' && count.textContent !== 'GO') count.innerHTML = '';
         if (ph === 'countdown' || ph === 'title' || ph === 'finished') clearCallouts();
         if (ph !== 'title') last.posterKey = '';   // lay it out afresh next time the title shows
@@ -300,6 +356,13 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
       guardFill.style.transform = `scaleX(${progress})`;
     },
     paused(on) { pause.hidden = !on; el.classList.toggle('paused', on); },
+    /** A short note beside the clock (a tapped hold key: "Hold R to restart"). It replaces the last one. */
+    toast(text, ms = 1900) {
+      const run = ++toastT;
+      toast.textContent = text; toast.hidden = false;
+      toast.classList.remove('in'); void toast.offsetWidth; toast.classList.add('in');
+      setTimeout(() => { if (run === toastT) toast.hidden = true; }, ms);
+    },
     finishReady(ready) {
       const disabled = !ready;
       if (replay.disabled !== disabled) replay.disabled = back.disabled = disabled;
@@ -359,7 +422,7 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
         const r = node.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
         out.push({ name, x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
       };
-      add('time', $('#hud-time')); add('sector', sector); add('hold', guard); add('speed', $('#hud-speed')); add('gates', gatesTag); add('score', $('#hud-score')); add('combo', combo);
+      add('time', $('#hud-time')); add('sector', sector); add('hold', guard); add('toast', toast); add('speed', $('#hud-speed')); add('gates', gatesTag); add('score', $('#hud-score')); add('combo', combo);
       [...feed.children].forEach((c, i) => add(`chip${i}:${c.textContent}`, c));
       add('turbo', turbo); add('hint', hint.firstChild);
       if (prompt.classList.contains('show') && getComputedStyle(prompt).visibility !== 'hidden') {   // the whole card: the red face and the yellow sheet under it
@@ -372,7 +435,10 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
       return out;
     },
     /** What is on screen now (the test hook reads this). */
-    get state() { return { hero: heroCard ? { kind: heroCard.kind, text: heroCard.text } : null, heroes: heroBox.querySelectorAll('.hero').length, chips: feed.children.length, arrow: last.arrow || '0:red', grade: stamp.dataset.grade || '',
+    get state() { return { card: el.dataset.card || '', toast: toast.hidden ? '' : toast.textContent, cue: popCue.hidden ? '' : popCue.textContent, guard: guard.hidden ? '' : guardLabel.textContent,
+      titleShown: getComputedStyle(title).visibility !== 'hidden', gameplayShown: getComputedStyle($('#hud-time')).visibility !== 'hidden' && getComputedStyle(sector).visibility !== 'hidden',
+      holds: $('#title-holds') ? $('#title-holds').textContent.replace(/\s+/g, ' ').trim() : '',
+      hero: heroCard ? { kind: heroCard.kind, text: heroCard.text } : null, heroes: heroBox.querySelectorAll('.hero').length, chips: feed.children.length, arrow: last.arrow || '0:red', grade: stamp.dataset.grade || '',
       flash: flashEl.classList.contains('on'), prompt: prompt.classList.contains('show'), run: runName, streak: streakEl.textContent, comboBroken: combo.classList.contains('broken'),
       distance: distance.textContent, zone: sectorName.textContent, split: split.textContent, grind: grindName.textContent, mult: last.mult,
       ribbon: $('#f-new').style.display === 'none' ? '' : $('#f-new').textContent, tip: $('#f-tip').classList.contains('on') ? $('#f-tip').textContent : '', tricks: $('#f-spin').textContent }; },
@@ -404,15 +470,14 @@ export function createHUD({ root = document.body, sheetUrl = '', poster = '', mo
       const order = ['C', 'B', 'A', 'S'], up = order[order.indexOf(res.grade) + 1] || '', want = up ? gatesFor(up, res.gates) : 0, short = !!up && res.gatesPassed < want;
       $('#f-gates').parentNode.classList.toggle('cap', !!res.capped || short);
       const tip = $('#f-tip');
-      const scoreTarget = RULES.grades.find(row => row[0] === up)?.[1];
+      // what the next stamp up still asks for, in the order the grade checks it (game.js gradeShortfall)
+      const why = up ? gradeShortfall(up, res) : '';
       let nextTarget = '';
-      if (short) nextTarget = `GRADE ${up} NEEDS ${want} OF ${res.gates} GATES`;
-      else if (res.score < scoreTarget) nextTarget = `GRADE ${up} · ${fmt(scoreTarget)} POINTS`;
-      else if (up === 'S') {
-        if (res.time > RULES.sTime) nextTarget = `GRADE S · FINISH BY ${formatTime(RULES.sTime)}`;
-        else if (res.crashes > RULES.sMaxCrashes) nextTarget = `GRADE S · AT MOST ${RULES.sMaxCrashes} CRASHES`;
-        else nextTarget = `GRADE S · BANK ${fmt(RULES.sSkillBank)} IN TRICKS IN ONE CHAIN`;
-      }
+      if (short || why === 'gates') nextTarget = `GRADE ${up} NEEDS ${want} OF ${res.gates} GATES`;
+      else if (why === 'score') nextTarget = `GRADE ${up} · ${fmt(RULES.grades.find(row => row[0] === up)[1])} POINTS`;
+      else if (why === 'time') nextTarget = `GRADE ${up} · FINISH BY ${formatTime(RULES.sTime)}`;
+      else if (why === 'crashes') nextTarget = `GRADE ${up} · AT MOST ${RULES.maxCrashes[up]} CRASHES`;
+      else if (why === 'tricks') nextTarget = `GRADE ${up} · BANK ${fmt(RULES.skillBank[up])} IN TRICKS IN ONE CHAIN`;
       tip.textContent = nextTarget;
       tip.classList.toggle('on', !!nextTarget);
       $('#f-air').textContent = `${(res.bestAir || 0).toFixed(1)} s`;
